@@ -123,6 +123,14 @@ class EmuWebSocket(unittest.IsolatedAsyncioTestCase):
             dec = FrameDecoder()
             frames = dec.feed(await asyncio.wait_for(r.read(4096), 2))
             self.assertEqual(frames[0][0], 0x2)
+            w.write(masked(bytes.fromhex("dadc")))  # full read: sent in frames of at most 1400 bytes
+            big = []
+            while sum(len(p) for _, p in big) < 200000:
+                big += dec.feed(await asyncio.wait_for(r.read(1 << 20), 2))
+            self.assertLessEqual(max(len(p) for _, p in big), 1400)
+            self.assertGreater(len(big), 100)
+            while not big[-1][1].endswith(b"\xde") or sum(len(p) for _, p in big) < 220000:
+                big += dec.feed(await asyncio.wait_for(r.read(1 << 20), 2))
             self.assertTrue(frames[0][1].startswith(bytes.fromhex("dfd1d738ae75c2d5")))
             self.assertTrue(frames[0][1].endswith(b"\xde"))
             emu.desk_set("/ch/1/mute", 1)  # pushed as an event inside a frame

@@ -15,6 +15,7 @@ from .websocket import frame as ws_frame
 log = logging.getLogger(__name__)
 
 MAX_CLIENTS = 16
+WS_CHUNK = 1400
 IDLE_TIMEOUT = 15.0  # measured on a WING Compact (fw 3.1-0): silent clients are dropped after ~14-15 s
 
 
@@ -62,7 +63,11 @@ class NativeConnection:
     def send(self, channel: int, data: bytes) -> None:
         if not self.writer.is_closing():
             out = self.enc.encode(channel, data)
-            self.writer.write(ws_frame(out) if self.ws is not None else out)
+            if self.ws is None:
+                self.writer.write(out)
+            else:  # the console sends WebSocket data in binary frames of at most 1400 bytes
+                for i in range(0, len(out), WS_CHUNK):
+                    self.writer.write(ws_frame(out[i:i + WS_CHUNK]))
 
     async def run(self) -> None:
         try:
