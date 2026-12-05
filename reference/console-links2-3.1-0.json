@@ -1,0 +1,312 @@
+{
+ "before": {
+  "/ch/1/clink": 1,
+  "/ch/1/name": "",
+  "/ch/1/col": 1,
+  "/ch/1/icon": 0,
+  "/io/in/A/1/col": 1,
+  "/io/in/A/1/icon": 0,
+  "/$ctl/cfg/soloexcl": 0,
+  "/ch/1/$solo": 0,
+  "/ch/2/$solo": 0
+ },
+ "restored": true,
+ "cases": [
+  {
+   "case": "clink=0",
+   "set": [
+    "/ch/1/clink",
+    0
+   ],
+   "events": [
+    [
+     "/ch/1/clink",
+     0
+    ],
+    [
+     "/ch/1/$name",
+     ""
+    ]
+   ],
+   "read": {
+    "/ch/1/$name": "",
+    "/ch/1/$col": 1,
+    "/ch/1/$icon": 0
+   }
+  },
+  {
+   "case": "ch name clink=0",
+   "set": [
+    "/ch/1/name",
+    "CHTEST"
+   ],
+   "events": [
+    [
+     "/ch/1/name",
+     "CHTEST"
+    ],
+    [
+     "/ch/1/$name",
+     "CHTEST"
+    ]
+   ],
+   "read": {
+    "/ch/1/$name": "CHTEST",
+    "/ch/1/$col": 1,
+    "/ch/1/$icon": 0
+   }
+  },
+  {
+   "case": "ch col clink=0",
+   "set": [
+    "/ch/1/col",
+    7
+   ],
+   "events": [
+    [
+     "/ch/1/col",
+     7
+    ],
+    [
+     "/ch/1/$col",
+     7
+    ]
+   ],
+   "read": {
+    "/ch/1/$name": "CHTEST",
+    "/ch/1/$col": 7,
+    "/ch/1/$icon": 0
+   }
+  },
+  {
+   "case": "src col clink=0",
+   "set": [
+    "/io/in/A/1/col",
+    9
+   ],
+   "events": [
+    [
+     "/io/in/A/1/col",
+     9
+    ]
+   ],
+   "read": {
+    "/ch/1/$name": "CHTEST",
+    "/ch/1/$col": 7,
+    "/ch/1/$icon": 0
+   }
+  },
+  {
+   "case": "src icon clink=0",
+   "set": [
+    "/io/in/A/1/icon",
+    5
+   ],
+   "events": [
+    [
+     "/io/in/A/1/icon",
+     5
+    ]
+   ],
+   "read": {
+    "/ch/1/$name": "CHTEST",
+    "/ch/1/$col": 7,
+    "/ch/1/$icon": 0
+   }
+  },
+  {
+   "case": "clink=1",
+   "set": [
+    "/ch/1/clink",
+    1
+   ],
+   "events": [
+    [
+     "/ch/1/clink",
+     1
+    ],
+    [
+     "/ch/1/$name",
+     " Kick"
+    ]
+   ],
+   "read": {
+    "/ch/1/$name": " Kick",
+    "/ch/1/$col": 1,
+    "/ch/1/$icon": 0
+   }
+  },
+  {
+   "case": "ch name clink=1",
+   "set": [
+    "/ch/1/name",
+    "CHTEST"
+   ],
+   "events": [
+    [
+     "/ch/1/name",
+     "CHTEST"
+    ]
+   ],
+   "read": {
+    "/ch/1/$name": " Kick",
+    "/ch/1/$col": 1,
+    "/ch/1/$icon": 0
+   }
+  },
+  {
+   "case": "ch col clink=1",
+   "set": [
+    "/ch/1/col",
+    7
+   ],
+   "events": [
+    [
+     "/ch/1/col",
+     7
+    ]
+   ],
+   "read": {
+    "/ch/1/$name": " Kick",
+    "/ch/1/$col": 1,
+    "/ch/1/$icon": 0
+   }
+  },
+  {
+   "case": "src col clink=1",
+   "set": [
+    "/io/in/A/1/col",
+    9
+   ],
+   "events": [
+    [
+     "/io/in/A/1/col",
+     9
+    ],
+    [
+     "/ch/1/$col",
+     9
+    ]
+   ],
+   "read": {
+    "/ch/1/$name": " Kick",
+    "/ch/1/$col": 9,
+    "/ch/1/$icon": 0
+   }
+  },
+  {
+   "case": "src icon clink=1",
+   "set": [
+    "/io/in/A/1/icon",
+    5
+   ],
+   "events": [
+    [
+     "/io/in/A/1/icon",
+     5
+    ],
+    [
+     "/ch/1/$icon",
+     5
+    ]
+   ],
+   "read": {
+    "/ch/1/$name": " Kick",
+    "/ch/1/$col": 9,
+    "/ch/1/$icon": 5
+   }
+  },
+  {
+   "case": "excl on",
+   "set": [
+    "/$ctl/cfg/soloexcl",
+    1
+   ],
+   "events": [
+    [
+     "/$ctl/cfg/soloexcl",
+     1
+    ]
+   ],
+   "read": {
+    "/ch/1/$name": " Kick",
+    "/ch/1/$col": 1,
+    "/ch/1/$icon": 0
+   }
+  },
+  {
+   "case": "excl solo ch1",
+   "set": [
+    "/ch/1/$solo",
+    1
+   ],
+   "events": [
+    [
+     "/ch/1/$solo",
+     1
+    ],
+    [
+     "/ch/1/$sololed",
+     1
+    ],
+    [
+     "/$stat/solo",
+     1
+    ],
+    [
+     "/cfg/mon/2/$lvlact",
+     -144.0
+    ]
+   ],
+   "read": {
+    "/ch/1/$name": " Kick",
+    "/ch/1/$col": 1,
+    "/ch/1/$icon": 0
+   }
+  },
+  {
+   "case": "excl solo ch2",
+   "set": [
+    "/ch/2/$solo",
+    1
+   ],
+   "events": [
+    [
+     "/ch/2/$solo",
+     1
+    ],
+    [
+     "/ch/2/$sololed",
+     1
+    ]
+   ],
+   "read": {
+    "/ch/1/$name": " Kick",
+    "/ch/1/$col": 1,
+    "/ch/1/$icon": 0
+   }
+  },
+  {
+   "case": "excl ch2 off",
+   "set": [
+    "/ch/2/$solo",
+    0
+   ],
+   "events": [
+    [
+     "/ch/2/$solo",
+     0
+    ],
+    [
+     "/ch/2/$sololed",
+     0
+    ]
+   ],
+   "read": {
+    "/ch/1/$name": " Kick",
+    "/ch/1/$col": 1,
+    "/ch/1/$icon": 0
+   }
+  }
+ ]
+}

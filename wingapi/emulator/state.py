@@ -13,9 +13,6 @@ from . import snapshot as snap_mod
 DEFAULT_CURVE = [[0.0, -144.0], [0.1, -54.0], [0.2, -38.0], [0.3, -26.0], [0.4, -18.0], [0.5, -10.0],
                  [0.6, -6.0], [0.7, -2.0], [0.8, 2.0], [0.9, 6.0], [1.0, 10.0]]
 
-# A write to the key also updates these read-only mirrors (seen on the console).
-MIRRORS = {"fdr": "$fdr", "mute": "$mute", "name": "$name", "col": "$col", "icon": "$icon"}
-
 Listener = Callable[[NodeDef, Any, Any], None]  # (definition, value, source)
 
 
@@ -31,6 +28,8 @@ class State:
         for d in schema.by_path.values():  # fill anything the snapshot missed
             if not d.is_node and d.path not in self.values:
                 self.values[d.path] = self.default(d)
+        from .rules import Rules
+        self.rules = Rules(self)
 
     @classmethod
     def from_snapshot(cls, file) -> "State":
@@ -120,11 +119,7 @@ class State:
         if d.type == "fader":
             v = max(-144.0, min(10.0, v))
         self._store(d, v, source)
-        mirror = MIRRORS.get(d.key)
-        if mirror:
-            md = self.schema.get(d.path.rsplit("/", 1)[0] + "/" + mirror)
-            if md is not None:
-                self._store(md, v, None)  # mirrors go to everyone, the writer included
+        self.rules.after_set(d, v)  # linked read-only values go to everyone, the writer included
         return v
 
     def _store(self, d: NodeDef, v, source) -> None:

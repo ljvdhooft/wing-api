@@ -65,7 +65,8 @@ desk; `drop_clients()` and `set_delay()` inject faults.
 Fidelity, checked against the console on 400 random parameters: every value matches; 375/392 OSC replies
 are byte-identical. Known gaps: the OSC text form of some floats (`1k50` vs `1499.8`, decimals), the raw
 0..1 position of some non-linear parameters (EQ gain), linked parameters beyond the `$fdr/$mute/$name/$col/$icon`
-mirrors (DCA, mute groups, stereo links), scene recall and other actions with side effects.
+linked values in `wingapi/emulator/rules.py` (recorded on the console and replayed by tests: source-linked
+names/colours/icons, solo LEDs and `/$stat/solo`), DCA and mute-group offsets, stereo links, scene recall and other actions with side effects.
 
 ## Layout (so far)
 

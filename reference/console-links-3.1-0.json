@@ -1,0 +1,173 @@
+{
+ "source": "/io/in/A/1",
+ "before": {
+  "/io/in/A/1/name": " Kick",
+  "/ch/1/name": "",
+  "/ch/1/$name": " Kick",
+  "/ch/1/$solo": 0,
+  "/ch/2/$solo": 0,
+  "/ch/1/$sololed": 0,
+  "/ch/2/$sololed": 0,
+  "/$stat/solo": 0,
+  "/$ctl/cfg/soloexcl": 0,
+  "/cfg/solo/mode": "LIVE"
+ },
+ "after": {
+  "/io/in/A/1/name": " Kick",
+  "/ch/1/name": "",
+  "/ch/1/$name": " Kick",
+  "/ch/1/$solo": 0,
+  "/ch/2/$solo": 0,
+  "/ch/1/$sololed": 0,
+  "/ch/2/$sololed": 0,
+  "/$stat/solo": 0,
+  "/$ctl/cfg/soloexcl": 0,
+  "/cfg/solo/mode": "LIVE"
+ },
+ "cases": [
+  {
+   "case": "source name",
+   "set": [
+    "/io/in/A/1/name",
+    "SRCTEST"
+   ],
+   "events": [
+    [
+     "/io/in/A/1/name",
+     "SRCTEST"
+    ],
+    [
+     "/ch/1/$name",
+     "SRCTEST"
+    ]
+   ]
+  },
+  {
+   "case": "channel name",
+   "set": [
+    "/ch/1/name",
+    "CHTEST"
+   ],
+   "events": [
+    [
+     "/ch/1/name",
+     "CHTEST"
+    ]
+   ]
+  },
+  {
+   "case": "clear channel name",
+   "set": [
+    "/ch/1/name",
+    ""
+   ],
+   "events": [
+    [
+     "/ch/1/name",
+     ""
+    ]
+   ]
+  },
+  {
+   "case": "restore source name",
+   "set": [
+    "/io/in/A/1/name",
+    " Kick"
+   ],
+   "events": [
+    [
+     "/io/in/A/1/name",
+     " Kick"
+    ],
+    [
+     "/ch/1/$name",
+     " Kick"
+    ]
+   ]
+  },
+  {
+   "case": "solo ch1 on",
+   "set": [
+    "/ch/1/$solo",
+    1
+   ],
+   "events": [
+    [
+     "/ch/1/$solo",
+     1
+    ],
+    [
+     "/ch/1/$sololed",
+     1
+    ],
+    [
+     "/$stat/solo",
+     1
+    ],
+    [
+     "/cfg/mon/2/$lvlact",
+     -144.0
+    ]
+   ]
+  },
+  {
+   "case": "solo ch2 on",
+   "set": [
+    "/ch/2/$solo",
+    1
+   ],
+   "events": [
+    [
+     "/ch/2/$solo",
+     1
+    ],
+    [
+     "/ch/2/$sololed",
+     1
+    ]
+   ]
+  },
+  {
+   "case": "solo ch1 off",
+   "set": [
+    "/ch/1/$solo",
+    0
+   ],
+   "events": [
+    [
+     "/ch/1/$solo",
+     0
+    ],
+    [
+     "/ch/1/$sololed",
+     0
+    ]
+   ]
+  },
+  {
+   "case": "solo ch2 off",
+   "set": [
+    "/ch/2/$solo",
+    0
+   ],
+   "events": [
+    [
+     "/ch/2/$solo",
+     0
+    ],
+    [
+     "/ch/2/$sololed",
+     0
+    ],
+    [
+     "/$stat/solo",
+     0
+    ],
+    [
+     "/cfg/mon/2/$lvlact",
+     -7.254901885986328
+    ]
+   ]
+  }
+ ]
+}
