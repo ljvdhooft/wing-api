@@ -31,6 +31,19 @@ class Init(unittest.TestCase):
         self.assertEqual(len({v[f"/ch/{n}/eq/on"] for n in range(1, 41)}), 1)
         self.assertEqual(len({v[f"/ch/{n}/col"] for n in range(1, 41)}), 1)
 
+    def test_values_match_their_types(self):
+        from wingapi.core.schema import FLOAT_TYPES
+        for d in self.st.schema.by_path.values():
+            if d.is_node:
+                continue
+            v = self.st.values[d.path]
+            if d.type in FLOAT_TYPES:
+                self.assertIsInstance(v, (int, float), d.path)
+            elif d.type in ("string", "enum"):
+                self.assertIsInstance(v, str, d.path)
+            elif d.type == "int":
+                self.assertIsInstance(v, int, d.path)
+
     def test_base_snapshot_untouched(self):
         self.assertEqual(self.base.values["/ch/1/$name"], " Kick")
 

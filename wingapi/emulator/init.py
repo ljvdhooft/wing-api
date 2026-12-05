@@ -40,7 +40,8 @@ def initialized(base: State) -> State:
     groups: dict[str, list[NodeDef]] = collections.defaultdict(list)
     for d in st.schema.by_path.values():
         if not d.is_node:
-            groups[_group(d.path)].append(d)
+            # plugin parameters change type with the selected model, so group by type too
+            groups[(_group(d.path), d.type, len(d.items or []))].append(d)
     for members in groups.values():
         t = members[0].type
         if t == "string":
@@ -60,7 +61,7 @@ def initialized(base: State) -> State:
     for d in st.schema.by_path.values():
         if d.is_node:
             continue
-        if d.key in ("$solo", "$sololed", "mute", "$mute", "$presolo"):
+        if d.key in ("$solo", "$sololed", "mute", "$mute", "$presolo") and d.type == "int":
             st.values[d.path] = int(d.min or 0)
         elif d.type == "fader":
             st.values[d.path] = -144.0

@@ -43,7 +43,9 @@ def encode_def(d: NodeDef) -> bytes:
 
 
 def encode_value(d: NodeDef, v) -> bytes:
-    return T.enc_float(v) if d.type in FLOAT_TYPES else T.enc_value(v)
+    if d.type in FLOAT_TYPES and isinstance(v, (int, float)) and not isinstance(v, bool):
+        return T.enc_float(float(v))
+    return T.enc_value(v)
 
 
 class NativeConnection:

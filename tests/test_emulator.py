@@ -5,7 +5,8 @@ import unittest
 from test_live import NativeExtras, OscExtras, Shared
 
 from wingapi import Schema
-from wingapi.emulator import Emulator
+from wingapi.emulator import Emulator, State
+from wingapi.emulator.server import bundled_snapshot
 from wingapi.native import NativeClient
 from wingapi.wing_osc import OscClient
 
@@ -78,13 +79,14 @@ class EmuNodeRead(unittest.IsolatedAsyncioTestCase):
         # WING Copilot starts by reading /$syscfg; the console answers with all 26 values (recorded)
         from wingapi.native import tokens as T
         from wingapi.native.framing import Decoder, Encoder
-        emu = Emulator(host="127.0.0.1", native_port=0, osc_port=0)
+        from wingapi.emulator.init import initialized
+        emu = Emulator(initialized(State.from_snapshot(bundled_snapshot())), host="127.0.0.1", native_port=0, osc_port=0)
         await emu.start()
         try:
             r, w = await asyncio.open_connection("127.0.0.1", emu.native.port)
             enc, dec, sd = Encoder(), Decoder(), T.StreamDecoder()
-            for path, expected in (("/$syscfg", 26), ("/ch/1", 288), ("/ch/1/eq", 25)):
-                w.write(enc.encode(1, T.get_request(SCHEMA[path].hash)))
+            for path, expected in (("/$syscfg", 26), ("/ch/1", 288), ("/ch/1/eq", 25), ("/", 29972)):
+                w.write(enc.encode(1, T.get_request(SCHEMA[path].hash) if path != "/" else b"\xda\xdc"))
                 toks = []
                 while not toks or toks[-1][0] != T.END:
                     data = await asyncio.wait_for(r.read(65536), 2)
