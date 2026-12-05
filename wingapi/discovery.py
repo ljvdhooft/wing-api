@@ -23,13 +23,17 @@ class ConsoleInfo:
         return cls(*parts[1:6])
 
 
-def discover(target: str = "255.255.255.255", timeout: float = 1.0) -> list[ConsoleInfo]:
-    """Broadcast (or unicast to ``target``) and collect replies for ``timeout`` seconds."""
+def discover(target: str = "255.255.255.255", timeout: float = 1.0, port: int = 2222,
+             first: bool = False) -> list[ConsoleInfo]:
+    """Broadcast (or unicast to ``target``) and collect replies for ``timeout`` seconds.
+
+    Blocking; from async code use :func:`discover_async`. ``first=True`` returns at the first reply.
+    """
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     found: dict[str, ConsoleInfo] = {}
     try:
-        s.sendto(b"WING?", (target, 2222))
+        s.sendto(b"WING?", (target, port))
         end = time.monotonic() + timeout
         while (left := end - time.monotonic()) > 0:
             s.settimeout(left)
@@ -40,6 +44,8 @@ def discover(target: str = "255.255.255.255", timeout: float = 1.0) -> list[Cons
             try:
                 info = ConsoleInfo.parse(data.decode(errors="replace"))
                 found[info.ip] = info
+                if first:
+                    break
             except ValueError:
                 pass
     finally:
@@ -47,6 +53,11 @@ def discover(target: str = "255.255.255.255", timeout: float = 1.0) -> list[Cons
     return list(found.values())
 
 
-def info(host: str, timeout: float = 1.0) -> ConsoleInfo | None:
-    r = discover(host, timeout)
+def info(host: str, timeout: float = 1.0, port: int = 2222) -> ConsoleInfo | None:
+    r = discover(host, timeout, port, first=True)
     return r[0] if r else None
+
+
+async def discover_async(*args, **kw) -> list[ConsoleInfo]:
+    import asyncio
+    return await asyncio.to_thread(discover, *args, **kw)

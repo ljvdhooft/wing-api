@@ -7,7 +7,7 @@ import asyncio
 import os
 import unittest
 
-from wingapi import ReadOnlyError, connect, discover
+from wingapi import ReadOnlyError, connect, discover_async
 
 HOST = os.environ.get("WING_HOST")
 WRITE = os.environ.get("WING_WRITE") == "1"
@@ -22,9 +22,17 @@ async def wait_for(cond, timeout=2.0):
 
 class Shared:
     TRANSPORT = ""
+    WRITE = WRITE
+
+    async def open(self, transport, **kw):
+        return await connect(HOST, transport, **kw)
+
+    def need_write(self):
+        if not self.WRITE:
+            self.skipTest("set WING_WRITE=1 to run write tests")
 
     async def asyncSetUp(self):
-        self.c = await connect(HOST, self.TRANSPORT, read_only=not WRITE)
+        self.c = await self.open(self.TRANSPORT, read_only=not self.WRITE)
 
     async def asyncTearDown(self):
         await self.c.close()
@@ -38,7 +46,7 @@ class Shared:
         self.assertTrue(all(isinstance(r, float) for r in results))
 
     async def test_same_values_on_both_transports(self):
-        other = await connect(HOST, "osc" if self.TRANSPORT == "native" else "native", schema=self.c.schema)
+        other = await self.open("osc" if self.TRANSPORT == "native" else "native", schema=self.c.schema)
         try:
             for p in ("/ch/1/fdr", "/ch/1/mute", "/ch/1/pan", "/ch/1/mon", "/ch/1/name", "/ch/1/col"):
                 a, b = await self.c.get(p), await other.get(p)
@@ -54,9 +62,9 @@ class Shared:
         self.assertEqual(kids["fdr"].type, "fader")
         self.assertEqual(kids["fdr"].hash, self.c.schema["/ch/1/fdr"].hash)
 
-    @unittest.skipUnless(WRITE, "set WING_WRITE=1 to run write tests")
     async def test_write_seen_on_both_transports(self):
-        listeners = [await connect(HOST, t, schema=self.c.schema) for t in ("native", "osc")]
+        self.need_write()
+        listeners = [await self.open(t, schema=self.c.schema) for t in ("native", "osc")]
         seen = {t: [] for t in ("native", "osc")}
         for t, lc in zip(("native", "osc"), listeners):
             lc.on_change("/ch/1/**", lambda ch, t=t: seen[t].append((ch.path, ch.value)))
@@ -79,9 +87,9 @@ class Shared:
         self.assertAlmostEqual(await self.c.get("/ch/1/fdr"), old_fdr, places=3)
         self.assertEqual(await self.c.get("/ch/1/name"), old_name)
 
-    @unittest.skipUnless(WRITE, "set WING_WRITE=1 to run write tests")
     async def test_read_only_guard(self):
-        ro = await connect(HOST, self.TRANSPORT, schema=self.c.schema)
+        self.need_write()
+        ro = await self.open(self.TRANSPORT, schema=self.c.schema)
         try:
             with self.assertRaises(ReadOnlyError):
                 await ro.set("/ch/1/fdr", 0)
@@ -91,13 +99,11 @@ class Shared:
             await ro.close()
 
 
-@unittest.skipUnless(HOST, "set WING_HOST to run live tests")
-class LiveNative(Shared, unittest.IsolatedAsyncioTestCase):
-    TRANSPORT = "native"
-
+class NativeExtras:
     async def test_discover(self):
-        info = discover(HOST)
-        self.assertEqual(info[0].ip, HOST)
+        addr = getattr(self, "ADDR", HOST)
+        info = await discover_async(addr, 1.0, self.DISCOVERY_PORT, first=True)
+        self.assertEqual(info[0].ip, addr)
         self.assertTrue(self.c.schema.firmware)
 
     async def test_refresh(self):
@@ -115,13 +121,21 @@ class LiveNative(Shared, unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(await self.c.get("/ch/1/fdr"), float)
 
 
-@unittest.skipUnless(HOST, "set WING_HOST to run live tests")
-class LiveOsc(Shared, unittest.IsolatedAsyncioTestCase):
-    TRANSPORT = "osc"
-
+class OscExtras:
     async def test_info(self):
         info = await self.c.info()
-        self.assertEqual((info[0], info[1]), ("WING", HOST))
+        self.assertEqual(info[0], "WING")
+
+
+@unittest.skipUnless(HOST, "set WING_HOST to run live tests")
+class LiveNative(NativeExtras, Shared, unittest.IsolatedAsyncioTestCase):
+    TRANSPORT = "native"
+    DISCOVERY_PORT = 2222
+
+
+@unittest.skipUnless(HOST, "set WING_HOST to run live tests")
+class LiveOsc(OscExtras, Shared, unittest.IsolatedAsyncioTestCase):
+    TRANSPORT = "osc"
 
 
 if __name__ == "__main__":

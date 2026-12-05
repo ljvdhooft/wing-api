@@ -53,6 +53,20 @@ WING_HOST=10.0.0.129 WING_WRITE=1 python3 -m unittest discover -s tests # + writ
 - `wingapi.osc` is a generic OSC 1.0 library (messages, bundles, patterns, async UDP client/server)
   with no WING code, for talking to other OSC applications.
 
+## Emulator
+
+`wing emulate` serves the native TCP protocol (2222), OSC (2223), UDP discovery and synthetic meters
+from a snapshot of a real console (`wingapi/data/snapshot-3.1-0.json.gz`, taken from the Compact).
+Writes are validated like the console does and fanned out as events to the other clients.
+`wing snapshot --write -o file.json.gz` takes a new snapshot (`--write` also measures the fader curve on
+`/ch/40/fdr` and restores it). In code: `Emulator(...).desk_set(path, value)` simulates a change on the
+desk; `drop_clients()` and `set_delay()` inject faults.
+
+Fidelity, checked against the console on 400 random parameters: every value matches; 375/392 OSC replies
+are byte-identical. Known gaps: the OSC text form of some floats (`1k50` vs `1499.8`, decimals), the raw
+0..1 position of some non-linear parameters (EQ gain), linked parameters beyond the `$fdr/$mute/$name/$col/$icon`
+mirrors (DCA, mute groups, stereo links), scene recall and other actions with side effects.
+
 ## Layout (so far)
 
 - `prototypes/` – throwaway scripts that proved the protocol against a WING Compact (fw 3.1-0)

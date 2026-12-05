@@ -48,6 +48,11 @@ async def _run(a) -> int:
             print(f"{c.ip:15s} {c.name:20s} {c.model:14s} {c.firmware}")
         return 0
 
+    if a.cmd == "emulate":
+        return await _emulate(a)
+    if a.cmd == "snapshot":
+        return await _snapshot(a)
+
     schema = Schema.load(a.schema) if a.schema else None
     if a.transport == "osc" and a.cmd in ("meters", "walk"):
         raise SystemExit(f"{a.cmd} needs the native transport")
@@ -83,6 +88,43 @@ async def _run(a) -> int:
     return 0
 
 
+async def _emulate(a) -> int:
+    from .emulator import Emulator, State
+    from .emulator.server import bundled_snapshot
+    state = State.from_snapshot(a.snapshot or bundled_snapshot())
+    emu = Emulator(state, a.bind, a.native_port, a.osc_port)
+    emu.meters.mode = a.meters
+    await emu.start()
+    print(f"emulating {state.info.get('name')} ({state.info.get('firmware')}), {len(state.schema)} nodes: "
+          f"native tcp {emu.native.port}, osc udp {emu.osc.port}, discovery "
+          f"{'udp ' + str(emu.native.port) if emu._discovery else 'off'} (Ctrl-C to stop)", file=sys.stderr)
+    try:
+        await asyncio.Event().wait()
+    finally:
+        await emu.stop()
+        if a.save:
+            from .emulator import snapshot
+            snapshot.save(state.to_snapshot(), a.save)
+    return 0
+
+
+async def _snapshot(a) -> int:
+    from .emulator import snapshot
+    ci = discover(a.host, 1.0)
+    if not ci:
+        raise SystemExit(f"no WING answered at {a.host}")
+    info = {k: getattr(ci[0], k) for k in ("ip", "name", "model", "serial", "firmware")}
+    c = await connect(a.host, read_only=not a.write)
+    try:
+        snap = await snapshot.take(c, info)
+    finally:
+        await c.close()
+    out = a.out or f"snapshot-{info['firmware'].split('-g')[0]}.json.gz"
+    snapshot.save(snap, out)
+    print(f"saved {len(snap['values'])} values to {out}" + ("" if snap["fader_curve"] else " (no fader curve: use --write)"))
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="wing", description="Behringer WING command line")
     ap.add_argument("--host", default=os.environ.get("WING_HOST"), help="console IP (default: $WING_HOST)")
@@ -107,8 +149,18 @@ def main(argv=None) -> int:
     m.add_argument("indexes", default="1-8", nargs="?")
     wk = sub.add_parser("walk", help="dump the console's full schema")
     wk.add_argument("-o", "--out")
+    em = sub.add_parser("emulate", help="run a WING emulator from a snapshot")
+    em.add_argument("--snapshot", help="snapshot file (default: the bundled one)")
+    em.add_argument("--bind", default="0.0.0.0")
+    em.add_argument("--native-port", type=int, default=2222)
+    em.add_argument("--osc-port", type=int, default=2223)
+    em.add_argument("--meters", choices=("silence", "level", "sine"), default="sine")
+    em.add_argument("--save", help="write the emulator's state to this snapshot file on exit")
+    sn = sub.add_parser("snapshot", help="save a console's schema and values for the emulator")
+    sn.add_argument("-o", "--out")
+    sn.add_argument("--write", action="store_true", help="also measure the fader curve (writes to /ch/40/fdr, restored)")
     a = ap.parse_args(argv)
-    if a.cmd != "discover" and not a.host:
+    if a.cmd not in ("discover", "emulate") and not a.host:
         ap.error("no console address: use --host or set WING_HOST")
     try:
         return asyncio.run(_run(a))
