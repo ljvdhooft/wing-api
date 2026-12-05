@@ -15,7 +15,7 @@ from .websocket import frame as ws_frame
 log = logging.getLogger(__name__)
 
 MAX_CLIENTS = 16
-IDLE_TIMEOUT = 10.0
+IDLE_TIMEOUT = 15.0  # measured on a WING Compact (fw 3.1-0): silent clients are dropped after ~14-15 s
 
 
 def encode_def(d: NodeDef) -> bytes:
