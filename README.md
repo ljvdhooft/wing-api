@@ -68,6 +68,15 @@ are byte-identical. Known gaps: the OSC text form of some floats (`1k50` vs `149
 linked values in `wingapi/emulator/rules.py` (recorded on the console and replayed by tests: source-linked
 names/colours/icons, solo LEDs and `/$stat/solo`), DCA and mute-group offsets, stereo links, scene recall and other actions with side effects.
 
+### Connecting apps (verified)
+
+- WING Edit: native protocol over plain TCP 2222.
+- WING-Q / WING Copilot: native protocol over a WebSocket on port 2222 (HTTP upgrade, then binary
+  frames). The emulator matches the console's behaviour measured on the Compact: frames of at most
+  1400 bytes, node reads answered with every value below the node, idle clients dropped after ~15 s.
+- `wing emulate` starts from an initialized show (`--state snapshot` for the captured show); run with
+  `--log-level debug` to see every discovery request and WebSocket frame.
+
 ## Layout (so far)
 
 - `prototypes/` – throwaway scripts that proved the protocol against a WING Compact (fw 3.1-0)

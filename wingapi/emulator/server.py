@@ -26,7 +26,7 @@ class _Discovery(asyncio.DatagramProtocol):
         self.transport = transport
 
     def datagram_received(self, data: bytes, addr) -> None:
-        log.info("%s: udp %d: %r", addr[0], addr[1], data[:80])
+        log.debug("%s: udp %d: %r", addr[0], addr[1], data[:80])
         if data.startswith(b"WING?"):
             self.transport.sendto(self.emu.state.info_text.encode(), addr)
 

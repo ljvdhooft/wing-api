@@ -91,7 +91,7 @@ class NativeConnection:
                     self.writer.write(reply)
                     self.ws = FrameDecoder()
                     self.got_data = True
-                    log.info("%s: websocket upgrade: %r", self.peer[0], head)
+                    log.info("%s: websocket upgrade", self.peer[0])
                 if self.ws is not None:
                     data = self._unwrap(data)
                     if data is None:
@@ -129,7 +129,7 @@ class NativeConnection:
         for op, payload in self.ws.feed(data):
             if self.ws_logged < 20:
                 self.ws_logged += 1
-                log.info("%s: ws frame op=%d len=%d %s", self.peer[0], op, len(payload), payload[:96].hex())
+                log.debug("%s: ws frame op=%d len=%d %s", self.peer[0], op, len(payload), payload[:96].hex())
             if op in (OP_BIN, OP_TEXT, OP_CONT):
                 out += payload
             elif op == OP_PING:
