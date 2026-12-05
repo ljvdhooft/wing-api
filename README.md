@@ -5,6 +5,48 @@ an emulator, and later MIDI/GPIO. Stdlib-only.
 
 Plan: https://claude.ai/artifact/JiP1s5JHfUTpfqu1LtK47p
 
+## Quick start
+
+```python
+import asyncio
+from wingapi import connect
+
+async def main():
+    c = await connect("10.0.0.129", read_only=False)   # read_only=True is the default
+    print(await c.get("/ch/1/fdr"))
+    c.on_change("/ch/*/fdr", lambda ch: print(ch.path, ch.value))
+    await c.set("/ch/1/mute", 1)
+    async with c.meters({"ch": range(1, 9)}) as m:
+        async for frame in m:
+            print(frame.values[("ch", 1)]); break
+    await c.close()
+
+asyncio.run(main())
+```
+
+Blocking use: `from wingapi.sync import Wing; w = Wing("10.0.0.129"); w.get("/ch/1/fdr")`.
+
+CLI (`pip install -e .` or `python -m wingapi.cli`, host from `--host` or `$WING_HOST`):
+`wing discover`, `wing get /ch/1/fdr`, `wing set /ch/1/fdr -10 --write`, `wing ls /ch/1`,
+`wing watch '/ch/**'`, `wing meters ch 1-8`, `wing walk -o schema.json.gz`.
+
+## Tests
+
+```
+python3 -m unittest discover -s tests                     # unit tests only
+WING_HOST=10.0.0.129 python3 -m unittest discover -s tests              # + live reads
+WING_HOST=10.0.0.129 WING_WRITE=1 python3 -m unittest discover -s tests # + writes (restored)
+```
+
+## Notes
+
+- The schema (`wingapi/data/schema-<fw>.json.gz`) is the console's own tree, walked in ~4 s.
+  Plugin parameters are named after the selected model, so call `client.refresh("/ch/1/dyn")`
+  after changing a model.
+- The console pushes change events only to connections that have selected the control channel;
+  the client does this on connect. Writes are not echoed to the writer, so the client emits them
+  locally with `Change.source == "self"`.
+
 ## Layout (so far)
 
 - `prototypes/` – throwaway scripts that proved the protocol against a WING Compact (fw 3.1-0)
