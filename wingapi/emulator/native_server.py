@@ -71,6 +71,8 @@ class NativeConnection:
                             self.on_token(kind, val)
                     elif ch == CH_METERS:
                         self.server.meters.on_request(self.peer[0], self, run)
+                    else:
+                        log.info("%s: unhandled channel %d: %s", self.peer[0], ch, run[:64].hex())
                 if self.dec.channel == CH_CONTROL:
                     self.control_selected = True
                 await self.writer.drain()
@@ -94,7 +96,7 @@ class NativeConnection:
         elif kind == T.HASH:
             self.cur = st.schema.by_hash.get(val)
             if self.cur is None:
-                log.debug("unknown hash %08x", val)
+                log.info("%s: unknown hash %08x", self.peer[0], val)
         elif kind == T.IDX:
             self.cur = self.child(lambda ks: next((k for k in ks if k.index == val), ks[val - 1] if 0 < val <= len(ks) else None)) or self.cur
         elif kind == T.NAME:
@@ -159,10 +161,12 @@ class NativeServer:
             return
         c = NativeConnection(self, reader, writer)
         self.conns.add(c)
+        log.info("client connected: %s (%d open)", c.peer, len(self.conns))
         try:
             await c.run()
         finally:
             self.conns.discard(c)
+            log.info("client gone: %s", c.peer)
 
     def drop_clients(self) -> None:
         for c in list(self.conns):

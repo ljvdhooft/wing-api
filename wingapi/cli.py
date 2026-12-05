@@ -91,7 +91,11 @@ async def _run(a) -> int:
 async def _emulate(a) -> int:
     from .emulator import Emulator, State
     from .emulator.server import bundled_snapshot
+    import logging
+    logging.basicConfig(level=a.log_level.upper(), format="%(asctime)s %(name)s %(levelname)s %(message)s")
     state = State.from_snapshot(a.snapshot or bundled_snapshot())
+    state.info["name"] = a.name
+    state.info["serial"] = a.serial
     emu = Emulator(state, a.bind, a.native_port, a.osc_port)
     emu.meters.mode = a.meters
     await emu.start()
@@ -155,6 +159,9 @@ def main(argv=None) -> int:
     em.add_argument("--native-port", type=int, default=2222)
     em.add_argument("--osc-port", type=int, default=2223)
     em.add_argument("--meters", choices=("silence", "level", "sine"), default="sine")
+    em.add_argument("--name", default="WING-EMULATOR", help="console name it announces")
+    em.add_argument("--serial", default="EMULATOR0001")
+    em.add_argument("--log-level", default="info")
     em.add_argument("--save", help="write the emulator's state to this snapshot file on exit")
     sn = sub.add_parser("snapshot", help="save a console's schema and values for the emulator")
     sn.add_argument("-o", "--out")
