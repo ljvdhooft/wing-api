@@ -94,8 +94,17 @@ async def _emulate(a) -> int:
     import logging
     logging.basicConfig(level=a.log_level.upper(), format="%(asctime)s %(name)s %(levelname)s %(message)s")
     state = State.from_snapshot(a.snapshot or bundled_snapshot())
+    if a.state == "init":
+        from .emulator.init import initialized
+        state = initialized(state)
+    if a.show:
+        from .emulator.init import apply_show_file
+        print(f"loaded {apply_show_file(state, a.show)} values from {a.show}", file=sys.stderr)
     state.info["name"] = a.name
     state.info["serial"] = a.serial
+    for path, value in (("/$syscfg/consolename", a.name), ("/$syscfg/$serial", a.serial)):
+        if path in state.values:
+            state.values[path] = value
     emu = Emulator(state, a.bind, a.native_port, a.osc_port)
     emu.meters.mode = a.meters
     await emu.start()
@@ -155,6 +164,9 @@ def main(argv=None) -> int:
     wk.add_argument("-o", "--out")
     em = sub.add_parser("emulate", help="run a WING emulator from a snapshot")
     em.add_argument("--snapshot", help="snapshot file (default: the bundled one)")
+    em.add_argument("--state", choices=("init", "snapshot"), default="init",
+                    help="init: an initialized show derived from the snapshot (default); snapshot: the console's show as captured")
+    em.add_argument("--show", help="WING show/snapshot JSON to load on top (e.g. one saved from an initialized console)")
     em.add_argument("--bind", default="0.0.0.0")
     em.add_argument("--native-port", type=int, default=2222)
     em.add_argument("--osc-port", type=int, default=2223)
