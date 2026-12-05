@@ -53,6 +53,7 @@ class NativeConnection:
         self.cur: NodeDef | None = None  # None = root
         self.control_selected = False
         self.got_data = False
+        self.ws_logged = 0
         self.ws = None  # FrameDecoder once the client upgraded to WebSocket
         self.peer = writer.get_extra_info("peername")
 
@@ -83,7 +84,7 @@ class NativeConnection:
                     self.writer.write(reply)
                     self.ws = FrameDecoder()
                     self.got_data = True
-                    log.info("%s: websocket upgrade", self.peer[0])
+                    log.info("%s: websocket upgrade: %r", self.peer[0], head)
                 if self.ws is not None:
                     data = self._unwrap(data)
                     if data is None:
@@ -108,10 +109,20 @@ class NativeConnection:
         finally:
             self.writer.close()
 
+    def _leaves(self, path: str):
+        for k in self.server.state.schema.children(path):
+            if k.is_node:
+                yield from self._leaves(k.path)
+            else:
+                yield k
+
     def _unwrap(self, data: bytes) -> bytes | None:
         """Payload of the WebSocket frames in ``data``; ``None`` when the client closed."""
         out = bytearray()
         for op, payload in self.ws.feed(data):
+            if self.ws_logged < 20:
+                self.ws_logged += 1
+                log.info("%s: ws frame op=%d len=%d %s", self.peer[0], op, len(payload), payload[:96].hex())
             if op in (OP_BIN, OP_TEXT, OP_CONT):
                 out += payload
             elif op == OP_PING:
@@ -146,7 +157,11 @@ class NativeConnection:
             if d is not None and not d.is_node:
                 self.send(CH_CONTROL, T.enc_hash(d.hash) + encode_value(d, st.values[d.path]) + b"\xde")
             else:
-                self.send(CH_CONTROL, b"\xde")
+                # a node read returns every value below it, depth first (as the console does)
+                out = bytearray()
+                for leaf in self._leaves(d.path if d else "/"):
+                    out += T.enc_hash(leaf.hash) + encode_value(leaf, st.values[leaf.path])
+                self.send(CH_CONTROL, bytes(out) + b"\xde")
         elif kind == T.DEFREQ:
             base = self.cur.path if self.cur else "/"
             body = b"".join(encode_def(k) for k in st.schema.children(base))

@@ -73,6 +73,30 @@ class EmuNative(NativeExtras, EmuBase, unittest.IsolatedAsyncioTestCase):
             await e.close()
 
 
+class EmuNodeRead(unittest.IsolatedAsyncioTestCase):
+    async def test_node_read_returns_all_values_below(self):
+        # WING Copilot starts by reading /$syscfg; the console answers with all 26 values (recorded)
+        from wingapi.native import tokens as T
+        from wingapi.native.framing import Decoder, Encoder
+        emu = Emulator(host="127.0.0.1", native_port=0, osc_port=0)
+        await emu.start()
+        try:
+            r, w = await asyncio.open_connection("127.0.0.1", emu.native.port)
+            enc, dec, sd = Encoder(), Decoder(), T.StreamDecoder()
+            for path, expected in (("/$syscfg", 26), ("/ch/1", 288), ("/ch/1/eq", 25)):
+                w.write(enc.encode(1, T.get_request(SCHEMA[path].hash)))
+                toks = []
+                while not toks or toks[-1][0] != T.END:
+                    data = await asyncio.wait_for(r.read(65536), 2)
+                    toks += sd.feed(b"".join(x for _, x in dec.feed(data)))
+                hashes = [v for k, v in toks if k == "hash"]
+                self.assertEqual(len(hashes), expected, path)
+                self.assertEqual(toks[1], ("str", "WING-EMULATOR") if path == "/$syscfg" else toks[1])
+            w.close()
+        finally:
+            await emu.stop()
+
+
 class EmuWebSocket(unittest.IsolatedAsyncioTestCase):
     """Apps like WING-Q and WING Copilot speak the native protocol over a WebSocket on port 2222."""
 

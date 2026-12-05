@@ -33,8 +33,14 @@ class _Discovery(asyncio.DatagramProtocol):
 
 class Emulator:
     def __init__(self, state: State | None = None, host: str = "0.0.0.0",
-                 native_port: int = 2222, osc_port: int = 2223) -> None:
+                 native_port: int = 2222, osc_port: int = 2223,
+                 name: str = "WING-EMULATOR", serial: str = "EMULATOR0001") -> None:
         self.state = state or State.from_snapshot(bundled_snapshot())
+        # announce our own identity, not the snapshot console's
+        self.state.info.update(name=name, serial=serial)
+        for path, value in (("/$syscfg/consolename", name), ("/$syscfg/$serial", serial)):
+            if path in self.state.values:
+                self.state.values[path] = value
         self.host = host
         self.meters = MeterGenerator()
         self.native = NativeServer(self.state, self.meters, host, native_port)

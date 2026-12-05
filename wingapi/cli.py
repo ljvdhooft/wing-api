@@ -100,12 +100,7 @@ async def _emulate(a) -> int:
     if a.show:
         from .emulator.init import apply_show_file
         print(f"loaded {apply_show_file(state, a.show)} values from {a.show}", file=sys.stderr)
-    state.info["name"] = a.name
-    state.info["serial"] = a.serial
-    for path, value in (("/$syscfg/consolename", a.name), ("/$syscfg/$serial", a.serial)):
-        if path in state.values:
-            state.values[path] = value
-    emu = Emulator(state, a.bind, a.native_port, a.osc_port)
+    emu = Emulator(state, a.bind, a.native_port, a.osc_port, name=a.name, serial=a.serial)
     emu.meters.mode = a.meters
     await emu.start()
     print(f"emulating {state.info.get('name')} ({state.info.get('firmware')}), {len(state.schema)} nodes: "
