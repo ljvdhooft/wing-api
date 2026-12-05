@@ -58,7 +58,8 @@ class NodeDef:
         return self.type == "node"
 
     def to_json(self) -> dict:
-        return {k: v for k, v in asdict(self).items() if v not in (None, "", False) or k in ("hash", "parent", "index", "name")}
+        keep = ("hash", "parent", "index", "name")
+        return {k: v for k, v in asdict(self).items() if k in keep or not (v is None or v is False or v == "")}
 
     @classmethod
     def from_json(cls, d: dict) -> "NodeDef":

@@ -1,7 +1,7 @@
 # wingapi
 
-Python API hub core for the Behringer WING: native TCP (port 2222), OSC (UDP 2223),
-an emulator, and later MIDI/GPIO. Stdlib-only.
+Python API hub core for the Behringer WING: native TCP (port 2222) and OSC (UDP 2223) clients
+behind one interface, a generic OSC library, and later an emulator and MIDI/GPIO. Stdlib-only.
 
 Plan: https://claude.ai/artifact/JiP1s5JHfUTpfqu1LtK47p
 
@@ -12,7 +12,7 @@ import asyncio
 from wingapi import connect
 
 async def main():
-    c = await connect("10.0.0.129", read_only=False)   # read_only=True is the default
+    c = await connect("10.0.0.129", read_only=False)   # transport="osc" for OSC; read_only=True by default
     print(await c.get("/ch/1/fdr"))
     c.on_change("/ch/*/fdr", lambda ch: print(ch.path, ch.value))
     await c.set("/ch/1/mute", 1)
@@ -46,6 +46,12 @@ WING_HOST=10.0.0.129 WING_WRITE=1 python3 -m unittest discover -s tests # + writ
 - The console pushes change events only to connections that have selected the control channel;
   the client does this on connect. Writes are not echoed to the writer, so the client emits them
   locally with `Change.source == "self"`.
+
+- OSC quirks (firmware 3.1-0): ints are reported relative to their minimum (`/ch/1/col` = 1 arrives
+  as 0) and enums as an index in events; the OSC client corrects both. The OSC event subscriber is
+  not sent changes made over OSC. Only one OSC subscriber per console; meters are native-only.
+- `wingapi.osc` is a generic OSC 1.0 library (messages, bundles, patterns, async UDP client/server)
+  with no WING code, for talking to other OSC applications.
 
 ## Layout (so far)
 

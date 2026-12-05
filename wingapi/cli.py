@@ -49,7 +49,9 @@ async def _run(a) -> int:
         return 0
 
     schema = Schema.load(a.schema) if a.schema else None
-    c = await connect(a.host, schema=schema, read_only=not getattr(a, "write", False))
+    if a.transport == "osc" and a.cmd in ("meters", "walk"):
+        raise SystemExit(f"{a.cmd} needs the native transport")
+    c = await connect(a.host, a.transport, schema=schema, read_only=not getattr(a, "write", False))
     try:
         if a.cmd == "get":
             for p in a.paths:
@@ -84,6 +86,7 @@ async def _run(a) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="wing", description="Behringer WING command line")
     ap.add_argument("--host", default=os.environ.get("WING_HOST"), help="console IP (default: $WING_HOST)")
+    ap.add_argument("--transport", choices=("native", "osc"), default="native")
     ap.add_argument("--schema", help="schema file to use instead of the bundled one")
     sub = ap.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("discover", help="find consoles on the LAN")
