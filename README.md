@@ -30,6 +30,27 @@ CLI (`pip install -e .` or `python -m wingapi.cli`, host from `--host` or `$WING
 `wing discover`, `wing get /ch/1/fdr`, `wing set /ch/1/fdr -10 --write`, `wing ls /ch/1`,
 `wing watch '/ch/**'`, `wing meters ch 1-8`, `wing walk -o schema.json.gz`.
 
+## Command line (grandMA2 style)
+
+`wing cmd --write` opens an interactive shell; `wing cmd --write "ch 1 thru 8 fader at -10"` runs one line and
+`wing cmd --write -f prep.wcl` a script (one undo step). Plan: https://claude.ai/artifact/Nbu6iQt6DDXkMmGtCY4MAg
+
+```
+ch 1 thru 8 fader at -10          ch 1 thru 8 fader at - 3 (relative)   ch 1 thru 5 fader at -20 thru 0 (spread)
+ch 1 + 3 mute on                  ch 1 thru 16 - 5 send 1 thru 4 lvl at -inf
+label ch 1 thru 4 "Tom 1"         color ch 5 red        ch 1 thru 40 if name "Vox*" dyn thr at -24
+copy ch 1 at ch 2 thru 4 /only eq,dyn     move ch 1 at ch 5 (swap)     delete ch 3 (initialize)
+store group drums ch 1 thru 8     group drums mute off  store preset eq Vocal /from ch 5   ch 6 at preset eq Vocal
+assign ch 1 thru 8 dca 2          oops / redo           info ch 1 thru 4      macro record x ... macro end
+```
+
+Keywords take the long form, a fixed short form or any unique start (`channel 1 through 8 fader at -10` =
+`ch 1 t 8 f @ -10`). A line ending in `?` is a dry run; more than 64 changes asks first (`/y` skips).
+A select-only line (`ch 9 thru 12`) is kept for the next command, then cleared. `pip install -e .[cli]` adds
+prompt_toolkit for tab completion and a status bar; without it the shell uses readline. Groups, presets, macros
+and variables live in `~/.config/wingapi/workspace.json`, history in `~/.config/wingapi/history`.
+The engine (`wingapi.command.Engine(client).execute(line)`) has no terminal code, for use from the hub.
+
 ## Tests
 
 ```
