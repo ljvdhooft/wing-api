@@ -21,6 +21,7 @@ class OscServer:
     def __init__(self, state, host: str = "0.0.0.0", port: int = 2223) -> None:
         self.state, self.host, self.port = state, host, port
         self.ep = None
+        self._seen: set = set()
         self.sub: tuple[tuple[str, int], str, float] | None = None  # (address, mode, expiry)
         state.listeners.append(self._on_change)
 
@@ -35,6 +36,10 @@ class OscServer:
 
     # ---- requests ------------------------------------------------------------
     def _on_message(self, m: Message, addr) -> None:
+        key = (addr[0], m.address if not m.args else m.address + " <set>")
+        if key not in self._seen:
+            self._seen.add(key)
+            log.info("%s: osc %s %s %r", addr[0], m.address, m.tags, m.args[:3])
         st = self.state
         if m.address == "/?":
             self.ep.send("/*", st.info_text, to=addr)

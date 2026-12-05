@@ -7,12 +7,15 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from importlib import resources
 
 from .meters import MeterGenerator
 from .native_server import NativeServer
 from .osc_server import OscServer
 from .state import State
+
+log = logging.getLogger(__name__)
 
 
 class _Discovery(asyncio.DatagramProtocol):
@@ -23,6 +26,7 @@ class _Discovery(asyncio.DatagramProtocol):
         self.transport = transport
 
     def datagram_received(self, data: bytes, addr) -> None:
+        log.info("%s: udp %d: %r", addr[0], addr[1], data[:80])
         if data.startswith(b"WING?"):
             self.transport.sendto(self.emu.state.info_text.encode(), addr)
 

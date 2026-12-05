@@ -9,6 +9,8 @@ from ..core.schema import FLOAT_TYPES, TYPES, UNITS, NodeDef
 from ..core.values import ReadOnlyError
 from ..native import tokens as T
 from ..native.framing import CH_CONTROL, CH_METERS, Decoder, Encoder
+from .websocket import OP_BIN, OP_CLOSE, OP_CONT, OP_PING, OP_PONG, OP_TEXT, FrameDecoder, handshake_response
+from .websocket import frame as ws_frame
 
 log = logging.getLogger(__name__)
 
@@ -50,11 +52,14 @@ class NativeConnection:
         self.enc, self.dec, self.tok = Encoder(), Decoder(), T.StreamDecoder()
         self.cur: NodeDef | None = None  # None = root
         self.control_selected = False
+        self.got_data = False
+        self.ws = None  # FrameDecoder once the client upgraded to WebSocket
         self.peer = writer.get_extra_info("peername")
 
     def send(self, channel: int, data: bytes) -> None:
         if not self.writer.is_closing():
-            self.writer.write(self.enc.encode(channel, data))
+            out = self.enc.encode(channel, data)
+            self.writer.write(ws_frame(out) if self.ws is not None else out)
 
     async def run(self) -> None:
         try:
@@ -64,6 +69,28 @@ class NativeConnection:
                     break
                 if self.server.delay:
                     await asyncio.sleep(self.server.delay)
+                if not self.got_data and data.startswith(b"GET "):
+                    while b"\r\n\r\n" not in data:
+                        more = await asyncio.wait_for(self.reader.read(65536), IDLE_TIMEOUT)
+                        if not more:
+                            return
+                        data += more
+                    head, _, data = data.partition(b"\r\n\r\n")
+                    reply = handshake_response(head)
+                    if reply is None:
+                        self.writer.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+                        return
+                    self.writer.write(reply)
+                    self.ws = FrameDecoder()
+                    self.got_data = True
+                    log.info("%s: websocket upgrade", self.peer[0])
+                if self.ws is not None:
+                    data = self._unwrap(data)
+                    if data is None:
+                        return
+                if not self.got_data:
+                    self.got_data = True
+                    log.info("%s: first bytes: %s", self.peer[0], data[:48].hex())
                 for ch, run in self.dec.feed(data):
                     if ch == CH_CONTROL:
                         self.control_selected = True
@@ -80,6 +107,19 @@ class NativeConnection:
             pass
         finally:
             self.writer.close()
+
+    def _unwrap(self, data: bytes) -> bytes | None:
+        """Payload of the WebSocket frames in ``data``; ``None`` when the client closed."""
+        out = bytearray()
+        for op, payload in self.ws.feed(data):
+            if op in (OP_BIN, OP_TEXT, OP_CONT):
+                out += payload
+            elif op == OP_PING:
+                self.writer.write(ws_frame(payload, OP_PONG))
+            elif op == OP_CLOSE:
+                self.writer.write(ws_frame(payload[:2], OP_CLOSE))
+                return None
+        return bytes(out)
 
     # ---- channel 1 ---------------------------------------------------------
     def child(self, pick) -> NodeDef | None:

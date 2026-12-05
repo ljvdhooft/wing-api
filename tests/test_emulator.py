@@ -73,6 +73,40 @@ class EmuNative(NativeExtras, EmuBase, unittest.IsolatedAsyncioTestCase):
             await e.close()
 
 
+class EmuWebSocket(unittest.IsolatedAsyncioTestCase):
+    """Apps like WING-Q and WING Copilot speak the native protocol over a WebSocket on port 2222."""
+
+    async def test_upgrade_get_and_events(self):
+        import base64, os, struct
+        from wingapi.emulator.websocket import FrameDecoder
+        emu = Emulator(host="127.0.0.1", native_port=0, osc_port=0)
+        await emu.start()
+        try:
+            r, w = await asyncio.open_connection("127.0.0.1", emu.native.port)
+            key = base64.b64encode(os.urandom(16)).decode()
+            w.write(f"GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n".encode())
+            head = await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 2)
+            self.assertIn(b"101 Switching Protocols", head)
+
+            def masked(payload):
+                m = os.urandom(4)
+                return bytes([0x82, 0x80 | len(payload)]) + m + bytes(b ^ m[i % 4] for i, b in enumerate(payload))
+
+            w.write(masked(bytes.fromhex("dfd1d738ae75c2dc")))  # same bytes sent to the real console
+            dec = FrameDecoder()
+            frames = dec.feed(await asyncio.wait_for(r.read(4096), 2))
+            self.assertEqual(frames[0][0], 0x2)
+            self.assertTrue(frames[0][1].startswith(bytes.fromhex("dfd1d738ae75c2d5")))
+            self.assertTrue(frames[0][1].endswith(b"\xde"))
+            emu.desk_set("/ch/1/mute", 1)  # pushed as an event inside a frame
+            ev = dec.feed(await asyncio.wait_for(r.read(4096), 2))
+            self.assertIn(bytes.fromhex("d7f50f69f801"), b"".join(p for _, p in ev))
+            w.close()
+        finally:
+            await emu.stop()
+
+
 class EmuOsc(OscExtras, EmuBase, unittest.IsolatedAsyncioTestCase):
     TRANSPORT = "osc"
 
