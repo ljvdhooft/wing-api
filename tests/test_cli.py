@@ -106,6 +106,16 @@ class Cli(unittest.IsolatedAsyncioTestCase):
                                        env={"WING_HOST": "127.0.0.1"})
         self.assertEqual((code, out.strip()), (0, "/ch/1/mute = 0"))
 
+    async def test_advertised_ip(self):
+        emu = Emulator(State(STATE.schema, dict(STATE.values), dict(STATE.info), STATE.curve), host="127.0.0.1",
+                       native_port=0, osc_port=0, advertise_ip="192.0.2.10")
+        await emu.start()
+        try:
+            _, out, _ = await self.run_("discover", "--target", "127.0.0.1", "--port", str(emu.native.port))
+        finally:
+            await emu.stop()
+        self.assertTrue(out.startswith("192.0.2.10 "))
+
     async def test_discover_on_a_port(self):
         code, out, _ = await self.run_("discover", "--target", "127.0.0.1", "--port", str(self.emu.native.port))
         self.assertEqual(code, 0)

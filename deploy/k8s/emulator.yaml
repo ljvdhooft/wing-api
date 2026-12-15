@@ -1,0 +1,64 @@
+# One WING emulator behind a LoadBalancer (k3s ServiceLB / klipper-lb, or MetalLB).
+# WING Edit / WING-Q / Copilot connect to the load balancer IP on 2222.
+#
+# - Meters are UDP sent back to the IP the TCP client came from, so the Service keeps client source IPs
+#   (externalTrafficPolicy: Local); with Cluster they'd go to a node instead.
+# - Broadcast discovery doesn't cross a load balancer: enter the IP in the app. Unicast discovery works,
+#   and replies with WING_ADVERTISE_IP; set it to the load balancer IP.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wing-emulator
+  labels: {app.kubernetes.io/name: wing-emulator}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}     # one emulator per address; no overlap during rollout
+  selector:
+    matchLabels: {app.kubernetes.io/name: wing-emulator}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: wing-emulator}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: emulator
+          image: wingapi
+          args: ["emulate", "--name", "WING-K3S"]
+          env:
+            - name: WING_ADVERTISE_IP
+              value: ""          # the load balancer IP clients use
+          ports:
+            - {name: native, containerPort: 2222, protocol: TCP}
+            - {name: discovery, containerPort: 2222, protocol: UDP}
+            - {name: osc, containerPort: 2223, protocol: UDP}
+          readinessProbe:
+            tcpSocket: {port: native}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: native}
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wing-emulator
+  labels: {app.kubernetes.io/name: wing-emulator}
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector: {app.kubernetes.io/name: wing-emulator}
+  ports:
+    - {name: native, port: 2222, targetPort: native, protocol: TCP}
+    - {name: discovery, port: 2222, targetPort: discovery, protocol: UDP}
+    - {name: osc, port: 2223, targetPort: osc, protocol: UDP}

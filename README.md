@@ -143,6 +143,24 @@ Connecting apps (verified):
 - `wing emulate` starts from an initialized show (`--state snapshot` for the captured show); run with
   `--log-level debug` to see every discovery request and WebSocket frame.
 
+## Docker and Kubernetes
+
+The image runs `wing`, by default as an emulator:
+
+```sh
+docker build -t wingapi .
+docker run --rm -p 2222:2222/tcp -p 2222:2222/udp -p 2223:2223/udp -e WING_ADVERTISE_IP=<host ip> wingapi
+docker run --rm -it wingapi cmd --host 10.0.0.129      # the CLI against a real desk
+```
+
+`deploy/k8s` runs one emulator behind a LoadBalancer (k3s ServiceLB or MetalLB): `kubectl apply -k deploy/k8s`.
+Pushes to `main` publish `ghcr.io/ljvdhooft/wingapi` for amd64 and arm64.
+
+- Meters are UDP sent to the IP the TCP client connected from, so the Service uses `externalTrafficPolicy: Local`.
+- Broadcast discovery doesn't cross NAT or a load balancer: enter the IP in WING Edit. The discovery reply carries
+  `--advertise-ip` / `$WING_ADVERTISE_IP` (set it to the address clients reach) instead of the container's own IP.
+- SIGTERM stops the emulator like Ctrl-C, so `--save` still writes its state.
+
 ## Development
 
 ```sh

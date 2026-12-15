@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -130,14 +131,19 @@ async def _emulate(a) -> int:
     if a.show:
         from .emulator.init import apply_show_file
         print(f"loaded {apply_show_file(state, a.show)} values from {a.show}", file=sys.stderr)
-    emu = Emulator(state, a.bind, a.native_port, a.osc_port, name=a.name, serial=a.serial)
+    emu = Emulator(state, a.bind, a.native_port, a.osc_port, name=a.name, serial=a.serial, advertise_ip=a.advertise_ip)
     emu.meters.mode = a.meters
     await emu.start()
     print(f"emulating {state.info.get('name')} ({state.info.get('firmware')}), {len(state.schema)} nodes: "
           f"native tcp {emu.native.port}, osc udp {emu.osc.port}, discovery "
           f"{'udp ' + str(emu.native.port) if emu._discovery else 'off'} (Ctrl-C to stop)", file=sys.stderr)
+    stop = asyncio.Event()
+    try:   # SIGTERM (docker stop, Kubernetes) stops like Ctrl-C, so --save still runs
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
+    except NotImplementedError:   # Windows
+        pass
     try:
-        await asyncio.Event().wait()
+        await stop.wait()
     finally:
         await emu.stop()
         if a.save:
@@ -227,6 +233,8 @@ def main(argv=None) -> int:
     em.add_argument("--meters", choices=("silence", "level", "sine"), default="sine")
     em.add_argument("--name", default="WING-EMULATOR", help="console name it announces")
     em.add_argument("--serial", default="EMULATOR0001")
+    em.add_argument("--advertise-ip", default=os.environ.get("WING_ADVERTISE_IP"),
+                    help="IP discovery replies with (default: $WING_ADVERTISE_IP, else this host's); set it behind NAT")
     em.add_argument("--log-level", default="info")
     em.add_argument("--save", help="write the emulator's state to this snapshot file on exit")
     sn = add("snapshot", help="save a console's schema and values for the emulator")
