@@ -25,7 +25,9 @@ OBJECTS = {  # long form -> (path prefix, short forms)
     "channel": ("/ch", ["ch"]), "aux": ("/aux", ["ax"]), "bus": ("/bus", ["b"]),
     "main": ("/main", ["mn"]), "matrix": ("/mtx", ["mtx"]), "dca": ("/dca", ["d"]),
     "mutegroup": ("/mgrp", ["mg", "mgrp"]), "effect": ("/fx", ["fx"]),
+    "input": ("/io/in", ["inp"]), "output": ("/io/out", ["out"]),   # followed by a bank: input lcl 1
 }
+BANKED = ("input", "output")
 HELPERS = {
     "thru": ["t", "through", "->"], "at": ["@"], "if": [], "on": [], "off": [], "toggle": ["tg"],
     "inc": [], "dec": [], "preset": ["pr"], "group": ["gr"],
@@ -35,6 +37,8 @@ ATTRS = {
     "fader": "fdr", "f": "fdr", "mute": "mute", "m": "mute", "solo": "$solo", "s": "$solo",
     "width": "wid", "color": "col", "colour": "col", "level": "lvl", "threshold": "thr",
     "trim": "in/set/trim", "delay": "in/set/dly", "sends": "send", "label": "name",
+    "phantom": "vph", "48v": "vph", "gain": "g",          # on the input source, also via a strip's patch
+    "source": "in/conn", "src": "in/conn", "altsource": "in/conn", "alt": "in/conn",   # patch
 }
 OPTIONS_WITH_LIST = {"only", "not"}
 
@@ -121,18 +125,75 @@ def lex(line: str) -> list[Tok]:
     return out
 
 
-# ---- AST ----------------------------------------------------------------------
+# ---- highlighting -------------------------------------------------------------
+_SPAN_CLASS = {"ws": "", "STR": "string", "NUM": "number", "ARROW": "keyword", "CMP": "operator",
+               "OP": "operator", "AT": "keyword", "SLASH": "option", "SEMI": "operator", "Q": "dryrun"}
+
+
+def _word_class(word: str, first: bool) -> str:
+    if word.startswith("$"):
+        return "variable"
+    try:
+        if first and (match(word, FUNCTIONS, prefix=False)
+                      or (word.lower() not in ATTRS and match(word, FUNCTIONS))):
+            return "function"
+        if word.lower() in ATTRS:
+            return "attribute"
+        if match(word, HELPERS, prefix=False):
+            return "keyword"
+        if match(word, OBJECTS):
+            return "object"
+    except CommandError:      # ambiguous prefix, still being typed
+        pass
+    return "word"
+
+
+def _try_match(word: str, table: dict) -> str | None:
+    try:
+        return match(word, table)
+    except CommandError:
+        return None
+
+
+def spans(line: str) -> list[tuple[str, str]]:
+    """Split ``line`` into (class, text) pieces for syntax colouring. Never raises:
+    text the lexer can't read, or an unclosed string, comes back as class "error"."""
+    out, pos, first, banked = [], 0, True, False
+    while pos < len(line):
+        m = _TOKEN.match(line, pos)
+        if not m:
+            out.append(("error", line[pos:]))
+            break
+        pos = m.end()
+        k, t = m.lastgroup, m.group()
+        if k == "WORD" and banked:
+            cls = "object"        # the bank in "input lcl 1"
+        elif k == "WORD":
+            cls = _word_class(t, first)
+        elif k == "STR" and (len(t) < 2 or not t.endswith('"')):
+            cls = "error"
+        else:
+            cls = _SPAN_CLASS[k]
+        out.append((cls, t))
+        if k != "ws":
+            first = k == "SEMI"
+            banked = cls == "object" and not banked and _try_match(t, OBJECTS) in BANKED
+    return out
+
+
+# ---- AST----------------------------------------------------------------------
 @dataclass
 class Term:
     op: str                       # "+" add, "-" remove
     obj: str | None = None        # long object name
     ids: list = field(default_factory=list)   # [(a, b)], b None = open range, a == b single
     group: str | None = None
+    bank: str | None = None       # input/output bank as typed: "lcl", "a", ...
 
 
 @dataclass
 class Value:
-    kind: str                     # abs rel spread toggle preset text
+    kind: str                     # abs rel spread toggle preset text signal
     a: object = None
     b: object = None
     name: str | None = None       # preset name
@@ -210,7 +271,12 @@ class _P:
             obj = None if is_attr_word(tok) else is_kw(tok, OBJECTS)
             if obj and (not terms or op is not None):
                 self.i += 1
-                terms.append(Term(op, obj, [self.idrange()]))
+                bank = None
+                if obj in BANKED:
+                    if self.peek() is None or self.peek().kind != "WORD":
+                        raise CommandError(f"{obj} needs a bank, like '{obj} lcl 1'")
+                    bank = self.take().text
+                terms.append(Term(op, obj, [self.idrange()], bank=bank))
             elif self.helper("group") and (not terms or op is not None):
                 self.i += 1
                 g = self.take()
@@ -222,10 +288,10 @@ class _P:
                     tok.text = tok.text[1:]
                 elif op is None:
                     break
-                last = next((t.obj for t in reversed(terms) if t.obj), None)
+                last = next((t for t in reversed(terms) if t.obj), None)
                 if last is None:
                     raise CommandError("a number needs an object first, like 'ch 3'")
-                terms.append(Term(op, last, [self.idrange()]))
+                terms.append(Term(op, last.obj, [self.idrange()], bank=last.bank))
             elif tok.kind == "OP" and terms:
                 self.i += 1
                 op = tok.text
@@ -287,6 +353,10 @@ class _P:
         if self.helper("thru"):
             self.i += 1
             return Value("spread", tok.text, self.take().text)
+        nxt = self.peek()
+        if tok.kind == "WORD" and nxt is not None and nxt.kind == "NUM" and re.fullmatch(r"\+?\d+", nxt.text):
+            a, b = self.idrange()       # a signal to patch: "at lcl 1", "at a 1 thru 8"
+            return Value("signal", a, b, name=tok.text)
         return Value("abs", tok.text)
 
     def cond(self) -> Cond | None:

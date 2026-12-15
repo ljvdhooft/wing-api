@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from ..core.schema import NodeDef, Schema
-from .syntax import ATTRS, OBJECTS, Command, CommandError, Cond, Term, Value, parse
+from .syntax import ATTRS, BANKED, OBJECTS, Command, CommandError, Cond, Term, Value, parse
 
 # WING colours 1..12 (WING Remote Protocols, appendix "WING Colors")
 COLORS = ["gray blue", "medium blue", "dark blue", "turquoise", "green", "olive green", "yellow",
@@ -25,6 +25,11 @@ COLOR_WORDS = {**{c.replace(" ", ""): i + 1 for i, c in enumerate(COLORS)},
 FADER_MIN, FADER_MAX = -144.0, 10.0
 DEFAULT_WORKSPACE = Path.home() / ".config" / "wingapi" / "workspace.json"
 _NUM = re.compile(r"^([+-]?(?:\d+\.?\d*|\.\d+))(k|%|db|hz|ms)?$", re.I)
+# bank words besides the console's own names (lcl, a, usb, bus, ...)
+BANKS = {"local": "LCL", "card": "CRD", "module": "MOD", "player": "PLAY", "user": "USR",
+         "oscillator": "OSC", "matrix": "MTX", "fx": "SEND", "monitor": "MON"}
+SOURCE_KEYS = ("vph", "g")    # live on the input source; a strip only has read-only copies
+PATCH_ATTRS = {"source": False, "src": False, "altsource": True, "alt": True}   # word -> alt
 
 
 @dataclass
@@ -174,6 +179,10 @@ class Engine:
                 found = list(self.ws.groups[t.group])
             else:
                 prefix = OBJECTS[t.obj][0]
+                if t.obj in BANKED:
+                    io = prefix.rsplit("/", 1)[1]
+                    names = [d.name.lstrip("$") for d in self.schema.children(prefix)]
+                    prefix = self._bank_dir(io, self._bank(t.bank, names))
                 count = len(self.schema.children(prefix))
                 found = []
                 for a, b in t.ids:
@@ -194,8 +203,8 @@ class Engine:
         if cond is None:
             return strips
         pairs = []
-        for s in strips:
-            ds = self.resolve_attr(s, cond.attr, missing_ok=True)
+        for s, base in await self._bases(strips, cond.attr):
+            ds = self.resolve_attr(base, cond.attr, missing_ok=True)
             if ds:
                 pairs.append((s, ds[0]))
         vals = await self.get_many([d.path for _, d in pairs])
@@ -254,6 +263,50 @@ class Engine:
             raise CommandError(f"'{name}' is ambiguous under {path}: {', '.join(hits)}")
         return f"{path}/{hits[0]}" if hits else None
 
+    def _bank(self, word: str, choices: list[str]) -> str:
+        b = BANKS.get(word.lower(), word.upper())
+        if b not in choices:
+            raise CommandError(f"no bank {word!r}; use {', '.join(c.lower() for c in choices)}")
+        return b
+
+    def _bank_dir(self, io: str, bank: str) -> str:
+        """``/io/in/LCL``; mixer signals (bus, main, ...) are under ``/io/in/$BUS``."""
+        p = f"/io/{io}/{bank}"
+        return p if p in self.schema else f"/io/{io}/${bank}"
+
+    async def sources(self, strips: list[str]) -> dict[str, str | None]:
+        """The input source each strip is patched to (``/io/in/A/1``), None when off."""
+        need = [s for s in strips if f"{s}/in/conn/grp" in self.schema]
+        v = await self.get_many([f"{s}/in/conn/{k}" for s in need for k in ("grp", "in")])
+        out = {s: s for s in strips if s.startswith("/io/in/")}
+        for s in need:
+            grp, n = v[f"{s}/in/conn/grp"], v[f"{s}/in/conn/in"]
+            src = f"{self._bank_dir('in', grp)}/{n}" if grp != "OFF" else None
+            out[s] = src if src and src in self.schema else None
+        return out
+
+    async def _bases(self, strips: list[str], attr: list | None) -> list[tuple[str, str]]:
+        """(strip, where to look ``attr`` up): phantom and gain go to the patched source."""
+        if not attr or not isinstance(attr[0], str) or ATTRS.get(attr[0].lower(), attr[0]) not in SOURCE_KEYS:
+            return [(s, s) for s in strips]
+        src = await self.sources(strips)
+        missing = [s for s in strips if not src.get(s)]
+        if missing and len(strips) == 1:
+            raise CommandError(f"{describe_strips(missing)} has no input source patched")
+        return [(s, src[s]) for s in strips if src.get(s)]
+
+    def _patch_paths(self, strip: str, alt: bool) -> tuple[str, str]:
+        """The (bank, number) parameters that pick a strip's or output's source."""
+        if strip.startswith("/io/out/"):
+            if alt:
+                raise CommandError("outputs have no alt source")
+            g, n = f"{strip}/grp", f"{strip}/in"
+        else:
+            g, n = (f"{strip}/in/conn/altgrp", f"{strip}/in/conn/altin") if alt else (f"{strip}/in/conn/grp", f"{strip}/in/conn/in")
+        if g not in self.schema:
+            raise CommandError(f"{describe_strips([strip])} has no source to patch")
+        return g, n
+
     def leaves(self, strip: str, only=None, not_=None) -> list[NodeDef]:
         """Writable settings below a strip (no read-only or ``$`` values)."""
         if strip not in self._leaf_cache:
@@ -307,9 +360,17 @@ class Engine:
         v = cmd.value
         if v is not None and v.kind == "preset":
             return await self._recall_preset(strips, v, cmd)
-        if cmd.attr is None:
+        attr = cmd.attr
+        if attr is None and v is not None and all(s.startswith("/io/out/") for s in strips):
+            attr = ["source"]     # outputs only have a source: "output lcl 1 at bus 1"
+        if attr is None:
             raise CommandError("what should change? e.g. 'fader at -10' or 'mute on'")
-        targets = [d for s in strips for d in self.resolve_attr(s, cmd.attr, missing_ok=len(strips) > 1)]
+        if isinstance(attr[0], str) and attr[0].lower() in PATCH_ATTRS:
+            return await self._plan_patch(strips, attr, v)
+        if v is not None and v.kind == "signal":
+            raise CommandError(f"'at {v.name} {v.a}' patches a source: '... source at {v.name} {v.a}'")
+        bases = await self._bases(strips, attr)
+        targets = list({d.path: d for _, b in bases for d in self.resolve_attr(b, attr, missing_ok=len(strips) > 1)}.values())
         if not targets:
             raise CommandError("none of the selected strips have that parameter")
         if v is None:
@@ -336,6 +397,28 @@ class Engine:
                 raise CommandError(f"can't use {v.kind} here")
             writes.append(Write(d.path, o, new))
         return writes
+
+    async def _plan_patch(self, strips: list[str], attr: list, v: Value | None) -> list[Write]:
+        """``source at lcl 1``: consecutive signals from there, or one per strip for a range."""
+        if len(attr) > 1:
+            raise CommandError("nothing goes after 'source'; e.g. 'ch 1 thru 8 source at lcl 1'")
+        paths = [self._patch_paths(s, PATCH_ATTRS[attr[0].lower()]) for s in strips]
+        if v is not None and v.kind == "abs" and str(v.a).lower() == "off":
+            return await self._writes([(g, "OFF") for g, _ in paths])
+        if v is None or v.kind != "signal":
+            raise CommandError("patch with 'source at lcl 1', 'source at a 1 thru 8' or 'source off'")
+        bank = self._bank(v.name, [str(i[0]) for i in self.schema[paths[0][0]].items or [] if i[0] != "OFF"])
+        count = len(self.schema.children(self._bank_dir("in", bank)))
+        if v.b is None or v.b == v.a:
+            ids = [v.a + k for k in range(len(strips))]
+        else:
+            step = 1 if v.b >= v.a else -1
+            ids = list(range(v.a, v.b + step, step))
+            if len(ids) != len(strips):
+                raise CommandError(f"{len(strips)} to patch but {len(ids)} sources")
+        if min(ids) < 1 or max(ids) > count:
+            raise CommandError(f"{bank.lower()} goes from 1 to {count}")
+        return await self._writes([pair for (g, n), i in zip(paths, ids) for pair in ((g, bank), (n, i))])
 
     async def _identity_path(self, strip: str, key: str, own: bool) -> str:
         """Where a strip's name/colour/icon lives: the linked source while ``clink`` is on."""
@@ -482,14 +565,37 @@ class Engine:
 
     async def _info(self, cmd: Command, out: list[str]) -> None:
         strips = self.strips(cmd.sel)
-        attrs = [cmd.attr] if cmd.attr else [["$name"], ["fdr"], ["mute"]]
+        a = cmd.attr
+        patch = bool(a) and isinstance(a[0], str) and a[0].lower() in PATCH_ATTRS
+        alt = patch and PATCH_ATTRS[a[0].lower()]
+        bases = dict(await self._bases(strips, a)) if a and not patch else {s: s for s in strips}
         rows = []
         for s in strips:
-            ds = [d for a in attrs for d in self.resolve_attr(s, a, missing_ok=True)]
-            rows.append((s, ds))
-        vals = await self.get_many([d.path for _, ds in rows for d in ds])
-        for s, ds in rows:
-            out.append(f"{s:<9} " + "  ".join(f"{d.path[len(s) + 1:]}={_fmt(vals[d.path])}" for d in ds))
+            if patch:
+                attrs = []
+            elif a:
+                attrs = [a]
+            elif s.startswith("/io/in/"):
+                attrs = [["name"], ["vph"], ["g"], ["mute"]]
+            else:
+                attrs = [["$name"], ["fdr"], ["mute"]]
+            base = bases.get(s)
+            ds = [d for x in attrs for d in self.resolve_attr(base, x, missing_ok=True)] if base else []
+            show_patch = patch or (not a and (s.startswith("/io/out/") or f"{s}/in/conn/grp" in self.schema))
+            rows.append((s, ds, self._patch_paths(s, alt) if show_patch else None))
+        vals = await self.get_many([d.path for _, ds, _ in rows for d in ds] + [p for *_, pp in rows if pp for p in pp])
+        names = {pp: f"{self._bank_dir('in', vals[pp[0]])}/{vals[pp[1]]}/name" for *_, pp in rows if pp}
+        vals |= await self.get_many([n for n in names.values() if n in self.schema])
+        for s, ds, pp in rows:
+            under = s if bases.get(s) == s else bases.get(s)
+            cells = [f"{'' if under == s else describe_strips([under]) + ' '}{d.path[len(under) + 1:]}={_fmt(vals[d.path])}"
+                     for d in ds]
+            if pp:
+                grp, n = vals[pp[0]], vals[pp[1]]
+                label = vals.get(names[pp], "").strip()
+                cells.append(f"{'altsource' if alt else 'source'}=" + ("off" if grp == "OFF" else f"{grp.lower()} {n}")
+                             + (f" ({label})" if label and grp != "OFF" else ""))
+            out.append(f"{describe_strips([s]):<12} " + "  ".join(cells))
 
     async def _misc(self, cmd: Command, out: list[str]) -> None:
         f, a = cmd.func, cmd.args
@@ -635,8 +741,12 @@ def describe_strips(strips: list[str]) -> str:
     """'/ch/1'..'/ch/8', '/bus/2' -> 'ch 1-8, bus 2'."""
     parts, prev = [], None
     for s in strips:
-        _, kind, n = s.split("/")
-        n = int(n)
+        m = re.fullmatch(r"/io/(in|out)/\$?(\w+)/(\d+)", s)
+        if m:
+            kind, n = f"{'input' if m.group(1) == 'in' else 'output'} {m.group(2).lower()}", int(m.group(3))
+        else:
+            _, kind, n = s.split("/")
+            n = int(n)
         if prev and prev[0] == kind and n == prev[2] + 1:
             prev[2] = n
         else:
@@ -654,6 +764,10 @@ Identity: label ch 1 thru 4 "Tom 1" | color ch 5 red | icon ch 5 at 12   (/chann
 Copy:     copy ch 1 at ch 2 thru 4 /only eq,dyn | move ch 1 at ch 5 (swap) | delete ch 3 (init)
 Store:    store group drums ch 1 thru 8 | store preset eq "Vocal" /from ch 5 | ch 6 at preset eq "Vocal"
 DCA:      assign ch 1 thru 8 dca 2 | unassign ch 3 dca 2
+Patch:    ch 1 thru 8 source at lcl 1 | ch 9 thru 12 source at a 1 thru 4 | ch 1 altsource at usb 1 | ch 5 source off
+          output lcl 1 thru 8 at bus 1 | output a 1 thru 2 at main 1   (bus/main/mtx count L,R: bus 2 L = 3)
+Sources:  ch 1 thru 8 phantom on | ch 1 gain at 30 (on the patched source) | input lcl 1 thru 8 phantom on
+          input a 1 mute on | label input lcl 3 "Kick" | info output lcl 1 thru 8 | info ch 1 thru 8 source
 Other:    oops [n] | redo | info ch 1 thru 4 [fader] | list groups|presets|macros|vars | clear
 Macros:   macro record soundcheck ... macro end | macro soundcheck | setvar $band ch 1 thru 8
 End a line with ? for a dry run; /y skips the confirmation for more than 64 changes."""

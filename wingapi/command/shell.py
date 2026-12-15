@@ -10,10 +10,17 @@ import asyncio
 import re
 from pathlib import Path
 
-from .engine import COLORS, Engine
-from .syntax import ATTRS, FUNCTIONS, HELPERS, OBJECTS, CommandError, lex, match
+from .engine import COLORS, PATCH_ATTRS, Engine
+from .syntax import ATTRS, BANKED, FUNCTIONS, HELPERS, OBJECTS, CommandError, lex, match, spans
 
 HISTORY = Path.home() / ".config" / "wingapi" / "history"
+# prompt_toolkit styles for the classes syntax.spans() returns; ANSI names follow the terminal theme
+STYLE = {
+    "function": "bold ansiblue", "object": "ansigreen", "attribute": "ansiyellow",
+    "keyword": "ansimagenta", "number": "ansicyan", "string": "ansibrightgreen",
+    "operator": "bold", "option": "ansibrightcyan", "variable": "ansibrightmagenta",
+    "dryrun": "bold ansiyellow", "error": "ansired underline",
+}
 
 
 def _words(table) -> list[str]:
@@ -36,17 +43,22 @@ class Context:
         if not re.search(r"\s$", text) and toks:
             toks = toks[:-1]          # the word being typed
         self.prev = toks[-1].text.lower() if toks else None
-        obj = None
+        obj = bank = None
         after_at = False
         for i, t in enumerate(toks):
             low = t.text.lower()
             kw_obj = None if low in ATTRS else _try(match, t.text, OBJECTS)
-            if t.kind == "WORD" and kw_obj and self.strip is None:
+            if t.kind == "WORD" and obj in BANKED and bank is None and self.strip is None:
+                bank = _bank_dir(engine, obj, t.text)
+            elif t.kind == "WORD" and kw_obj and self.strip is None:
                 obj = kw_obj
-            elif t.kind == "NUM" and obj and self.strip is None:
-                self.strip = f"{OBJECTS[obj][0]}/{int(float(t.text.lstrip('+-')))}"
+            elif t.kind == "NUM" and obj and self.strip is None and (bank or obj not in BANKED):
+                self.strip = f"{bank or OBJECTS[obj][0]}/{int(float(t.text.lstrip('+-')))}"
             elif low in ("at", "@", "if", "on", "off"):
                 after_at = after_at or low in ("at", "@")
+            elif self.strip and not self.parts and (t.kind == "NUM" or kw_obj and toks[i - 1].kind == "OP"
+                                                     or _try(match, toks[i - 1].text, OBJECTS) in BANKED):
+                continue          # more of the selection: "thru 8", "+ 3", "+ bus 2", "+ input a 2"
             elif self.strip and not after_at and t.kind in ("WORD", "NUM") and _try(match, t.text, HELPERS, False) is None:
                 self.parts.append([int(t.text)] if t.kind == "NUM" and t.text.isdigit() else t.text)
         if self.strip is None and engine.pending:
@@ -74,6 +86,17 @@ class Context:
         return kids + ([a for a in ATTRS if not self.parts] if kids else [])
 
 
+def _banks(engine: Engine, obj: str) -> list[str]:
+    return [d.name.lstrip("$").lower() for d in engine.schema.children(OBJECTS[obj][0])]
+
+
+def _bank_dir(engine: Engine, obj: str, word: str) -> str | None:
+    """``/io/in/LCL`` for 'input lcl', or None for a bank that doesn't exist."""
+    io = OBJECTS[obj][0].rsplit("/", 1)[1]
+    b = _try(engine._bank, word, [x.upper() for x in _banks(engine, obj)])
+    return b and engine._bank_dir(io, b)
+
+
 def _try(fn, *a):
     try:
         return fn(*a)
@@ -99,6 +122,11 @@ def candidates(engine: Engine, text: str) -> list[str]:
         return list(ws.presets[prev])
     if prev in ("color", "col", "colour"):
         return _words(OBJECTS)
+    if prev in ("input", "inp", "output", "out"):
+        return _banks(engine, match(prev, OBJECTS))
+    if prev in ("at", "@") and (any(str(p).lower() in PATCH_ATTRS for p in ctx.parts)
+                                or (ctx.strip or "").startswith("/io/out/") and not ctx.parts):
+        return _banks(engine, "input") + ["off"]
     if prev in ("at", "@"):
         d = ctx.node()
         if d is None:
@@ -144,6 +172,8 @@ async def run_shell(engine: Engine) -> None:
         from prompt_toolkit import PromptSession
         from prompt_toolkit.completion import Completer, Completion
         from prompt_toolkit.history import FileHistory
+        from prompt_toolkit.lexers import Lexer
+        from prompt_toolkit.styles import Style
     except ImportError:
         return await _readline_shell(engine)
 
@@ -154,7 +184,13 @@ async def run_shell(engine: Engine) -> None:
                 if c.lower().startswith(word.lower()):
                     yield Completion(c, -len(word))
 
+    class L(Lexer):
+        def lex_document(self, document):
+            lines = [[(f"class:{c}" if c else "", t) for c, t in spans(ln)] for ln in document.lines]
+            return lambda i: lines[i]
+
     session = PromptSession(history=FileHistory(str(HISTORY)), completer=C(), complete_while_typing=False,
+                            lexer=L(), style=Style.from_dict(STYLE),
                             bottom_toolbar=lambda: toolbar(engine, session.default_buffer.text))
 
     async def ask(q: str) -> str:

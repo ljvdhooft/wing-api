@@ -25,6 +25,26 @@ class Parser(unittest.TestCase):
         self.assertEqual([(t.op, t.obj, t.ids) for t in c.sel],
                          [("+", "channel", [(1, 16)]), ("-", "channel", [(5, 5)]), ("+", "bus", [(2, 2)])])
 
+    def test_highlight_spans(self):
+        from wingapi.command.syntax import spans
+        line = 'label ch 1 -> 4 + bus 2 /only eq; ch 1 fader at -3 ?'
+        got = [(c, t) for c, t in spans(line) if c]
+        self.assertEqual(got, [
+            ("function", "label"), ("object", "ch"), ("number", "1"), ("keyword", "->"), ("number", "4"),
+            ("operator", "+"), ("object", "bus"), ("number", "2"), ("option", "/only"), ("word", "eq"),
+            ("operator", ";"), ("object", "ch"), ("number", "1"), ("attribute", "fader"), ("keyword", "at"),
+            ("number", "-3"), ("dryrun", "?")])
+        self.assertEqual("".join(t for _, t in spans(line)), line)
+        self.assertEqual(spans('label ch 1 "Vox')[-1], ("error", '"Vox'))
+
+    def test_banked_objects_and_patch_values(self):
+        c = parse("input lcl 1 thru 8 + 12 phantom on").commands[0]
+        self.assertEqual([(t.obj, t.bank, t.ids) for t in c.sel], [("input", "lcl", [(1, 8)]), ("input", "lcl", [(12, 12)])])
+        v = parse("ch 1 thru 8 source at a 1 thru 8").commands[0].value
+        self.assertEqual((v.kind, v.name, v.a, v.b), ("signal", "a", 1, 8))
+        with self.assertRaises(CommandError):
+            parse("input 1 phantom on")
+
     def test_relative_vs_absolute(self):
         self.assertEqual(parse("fader at -3").commands[0].value.kind, "abs")
         self.assertEqual(parse("fader at - 3").commands[0].value.kind, "rel")
@@ -130,6 +150,29 @@ class EngineTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.v("/ch/10/mute"), self.v("/ch/11/mute")), (1, 1))
         await self.run_("oops")    # a macro is one undo step
         self.assertEqual((self.v("/ch/10/mute"), self.v("/ch/11/mute")), (0, 0))
+
+    async def test_patch_phantom_outputs(self):
+        await self.run_("ch 1 thru 4 source at lcl 5; ch 5 thru 6 source at a 3 thru 2; ch 1 altsource at usb 2")
+        self.assertEqual([(self.v(f"/ch/{i}/in/conn/grp"), self.v(f"/ch/{i}/in/conn/in")) for i in (1, 4, 5, 6)],
+                         [("LCL", 5), ("LCL", 8), ("A", 3), ("A", 2)])
+        self.assertEqual((self.v("/ch/1/in/conn/altgrp"), self.v("/ch/1/in/conn/altin")), ("USB", 2))
+        await self.run_("ch 1 thru 2 phantom on; ch 1 gain at 30")   # written on the patched source
+        self.assertEqual((self.v("/io/in/LCL/5/vph"), self.v("/io/in/LCL/6/vph"), self.v("/io/in/LCL/7/vph")), (1, 1, 0))
+        self.assertEqual(self.v("/io/in/LCL/5/g"), 30)
+        await self.run_("ch 1 thru 8 if phantom on mute on")
+        self.assertEqual([self.v(f"/ch/{i}/mute") for i in (1, 2, 3)], [1, 1, 0])
+        await self.run_("input a 3 phantom on; ch 6 source off")
+        self.assertEqual((self.v("/io/in/A/3/vph"), self.v("/ch/6/in/conn/grp")), (1, "OFF"))
+        with self.assertRaises(CommandError):
+            await self.run_("ch 6 phantom on")
+        await self.run_("output lcl 1 thru 4 at bus 3")
+        self.assertEqual([(self.v(f"/io/out/LCL/{i}/grp"), self.v(f"/io/out/LCL/{i}/in")) for i in (1, 4)],
+                         [("BUS", 3), ("BUS", 6)])
+        out = await self.run_("info output lcl 1; info ch 1")
+        self.assertIn("source=bus 3", out[0])
+        self.assertIn("source=lcl 5", out[1])
+        with self.assertRaises(CommandError):
+            await self.run_("ch 1 thru 4 source at lcl 22")   # past lcl 24
 
 
 if __name__ == "__main__":

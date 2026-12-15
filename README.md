@@ -42,7 +42,15 @@ label ch 1 thru 4 "Tom 1"         color ch 5 red        ch 1 thru 40 if name "Vo
 copy ch 1 at ch 2 thru 4 /only eq,dyn     move ch 1 at ch 5 (swap)     delete ch 3 (initialize)
 store group drums ch 1 thru 8     group drums mute off  store preset eq Vocal /from ch 5   ch 6 at preset eq Vocal
 assign ch 1 thru 8 dca 2          oops / redo           info ch 1 thru 4      macro record x ... macro end
+ch 1 thru 8 source at lcl 1       ch 1 altsource at usb 1   ch 5 source off     info ch 1 thru 8 source
+ch 1 thru 8 phantom on            ch 1 gain at 30       input a 1 thru 16 phantom on    input lcl 3 mute on
+output lcl 1 thru 8 at bus 1      output a 1 thru 2 at main 1                    info output lcl 1 thru 8
 ```
+
+Phantom and gain belong to the input source (`/io/in/<bank>/<n>`); on a channel they go to the source it is
+patched to. Patching from one signal counts up (`ch 1 thru 8 source at lcl 1` = lcl 1-8); a range patches one
+to one. Mixer signals in the output patch count left and right separately, as on the console: bus 1 is
+`bus 1` (L) and `bus 2` (R), bus 2 starts at `bus 3`.
 
 Keywords take the long form, a fixed short form or any unique start (`channel 1 through 8 fader at -10` =
 `ch 1 t 8 f @ -10`). A line ending in `?` is a dry run; more than 64 changes asks first (`/y` skips).
