@@ -10,6 +10,9 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
 
+[project.optional-dependencies]
+cli = ["prompt_toolkit>=3"]
+
 [project.scripts]
 wing = "wingapi.cli:main"
 

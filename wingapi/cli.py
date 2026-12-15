@@ -1,4 +1,4 @@
-"""Command line: ``wing discover | info | get | set | ls | watch | meters | walk``.
+"""Command line: ``wing discover | info | get | set | ls | watch | meters | walk | cmd``.
 
 The console address comes from ``--host`` or the ``WING_HOST`` environment variable.
 """
@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import os
 import sys
+from pathlib import Path
 
 from . import connect, discover
 from .core import Schema
@@ -52,6 +53,8 @@ async def _run(a) -> int:
         return await _emulate(a)
     if a.cmd == "snapshot":
         return await _snapshot(a)
+    if a.cmd == "cmd":
+        return await _cmd(a)
 
     schema = Schema.load(a.schema) if a.schema else None
     if a.transport == "osc" and a.cmd in ("meters", "walk"):
@@ -83,6 +86,28 @@ async def _run(a) -> int:
             out = a.out or f"schema-{fw or 'unknown'}.json.gz"
             s.save(out)
             print(f"saved {len(s)} nodes to {out}")
+    finally:
+        await c.close()
+    return 0
+
+
+async def _cmd(a) -> int:
+    from .command import CommandError, Engine, Workspace
+    from .command.shell import run_shell
+    schema = Schema.load(a.schema) if a.schema else None
+    c = await connect(a.host, a.transport, schema=schema, read_only=not a.write)
+    e = Engine(c, Workspace.load(a.workspace))
+    try:
+        if a.file or a.line:
+            lines = open(a.file).read().splitlines() if a.file else [" ".join(a.line)]
+            try:
+                for ln in await e.run_lines(lines, yes=a.yes):
+                    print(ln)
+            except CommandError as ex:
+                print(f"! {ex}", file=sys.stderr)
+                return 1
+        else:
+            await run_shell(e)
     finally:
         await c.close()
     return 0
@@ -173,6 +198,13 @@ def main(argv=None) -> int:
     sn = sub.add_parser("snapshot", help="save a console's schema and values for the emulator")
     sn.add_argument("-o", "--out")
     sn.add_argument("--write", action="store_true", help="also measure the fader curve (writes to /ch/40/fdr, restored)")
+    cm = sub.add_parser("cmd", help="grandMA2-style command line (interactive without arguments)")
+    cm.add_argument("line", nargs="*", help='one command line, e.g. ch 1 thru 8 fader at -10')
+    cm.add_argument("-f", "--file", help="run the lines of a script file as one undo step")
+    cm.add_argument("--write", action="store_true", help="allow writing to the console")
+    cm.add_argument("--yes", action="store_true", help="don't ask before changing more than 64 parameters")
+    cm.add_argument("--workspace", default=str(Path.home() / ".config" / "wingapi" / "workspace.json"),
+                    help="groups, presets, macros and variables file")
     a = ap.parse_args(argv)
     if a.cmd not in ("discover", "emulate") and not a.host:
         ap.error("no console address: use --host or set WING_HOST")
