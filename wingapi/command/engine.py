@@ -109,7 +109,7 @@ class Engine:
                     raise CommandError(f"{n} changes not made; add /y to confirm")
             refused = await self._apply(writes)
             tx += writes
-            out.append(_summary(writes))
+            out += _summary(writes)
             if refused:
                 out.append(f"{len(refused)} not written: {refused[0]}" + (" ..." if len(refused) > 1 else ""))
         if tx:
@@ -361,10 +361,19 @@ class Engine:
         if v is not None and v.kind == "preset":
             return await self._recall_preset(strips, v, cmd)
         attr = cmd.attr
-        if attr is None and v is not None and all(s.startswith("/io/out/") for s in strips):
+        outputs = all(s.startswith("/io/out/") for s in strips)
+        if (outputs and attr and len(attr) == 1 and isinstance(attr[0], str) and attr[0].lower() not in PATCH_ATTRS
+                and v is not None and v.kind in ("abs", "spread") and str(v.a).isdigit() and str(v.b or 0).isdigit()):
+            attr, v = None, Value("signal", int(v.a), v.b and int(v.b), name=attr[0])   # "output lcl 1 bus 1"
+        if attr is None and v is not None and outputs:
             attr = ["source"]     # outputs only have a source: "output lcl 1 at bus 1"
         if attr is None:
             raise CommandError("what should change? e.g. 'fader at -10' or 'mute on'")
+        if v is None and len(attr) > 1 and isinstance(attr[-1], str):
+            try:                  # "color red", "eq.mdl STD": the last word is the value
+                self.resolve_attr((await self._bases(strips[:1], attr))[0][1], attr)
+            except CommandError:
+                attr, v = attr[:-1], Value("abs", attr[-1])
         if isinstance(attr[0], str) and attr[0].lower() in PATCH_ATTRS:
             return await self._plan_patch(strips, attr, v)
         if v is not None and v.kind == "signal":
@@ -729,12 +738,12 @@ def _fmt(v) -> str:
     return repr(v) if isinstance(v, str) else str(v)
 
 
-def _summary(writes: list[Write]) -> str:
+def _summary(writes: list[Write]) -> list[str]:
     if not writes:
-        return "nothing to change"
+        return ["nothing to change"]
     if len(writes) <= 4:
-        return "; ".join(f"{w.path} {_fmt(w.old)} -> {_fmt(w.new)}" for w in writes)
-    return f"{len(writes)} changes"
+        return [f"{w.path} {_fmt(w.old)} -> {_fmt(w.new)}" for w in writes]
+    return [f"{len(writes)} changes"]
 
 
 def describe_strips(strips: list[str]) -> str:

@@ -56,9 +56,25 @@ class Parser(unittest.TestCase):
         self.assertIsNone(parse("mute on").commands[0].sel)
 
     def test_errors(self):
-        for bad in ("copy ch 1 ch 2", 'label ch 1 "x', "co ch 1"):
+        for bad in ("copy ch 1", 'label ch 1 "x', "co ch 1"):
             with self.assertRaises(CommandError):
                 parse(bad)
+
+    def test_at_is_optional(self):
+        def same(a, b):
+            x, y = parse(a).commands[0], parse(b).commands[0]
+            self.assertEqual((x.sel, x.attr, x.value, x.target), (y.sel, y.attr, y.value, y.target), a)
+        same("ch 1 thru 8 fader -10", "ch 1 thru 8 fader at -10")
+        same("ch 1 fader 10", "ch 1 fader at 10")
+        same("ch 1 thru 8 fader -20 thru 0", "ch 1 thru 8 fader at -20 thru 0")
+        same("ch 1 fader + 3", "ch 1 fader at + 3")
+        same("ch 1 send 3 lvl -10", "ch 1 send 3 lvl at -10")
+        same("ch 1 send 3 10", "ch 1 send 3 at 10")
+        same("ch 1 thru 8 source lcl 1", "ch 1 thru 8 source at lcl 1")
+        same("ch 6 preset eq Vocal", "ch 6 at preset eq Vocal")
+        same("copy ch 1 ch 2 thru 4", "copy ch 1 at ch 2 thru 4")
+        same("ch 1 fader 10 /y", "ch 1 fader at 10 /y")
+        self.assertEqual(parse("ch 1 send 3 on").commands[0].attr, ["send", [3]])
 
     def test_describe(self):
         self.assertEqual(describe_strips(["/ch/1", "/ch/2", "/ch/3", "/bus/2"]), "ch 1-3, bus 2")
@@ -173,6 +189,16 @@ class EngineTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("source=lcl 5", out[1])
         with self.assertRaises(CommandError):
             await self.run_("ch 1 thru 4 source at lcl 22")   # past lcl 24
+
+    async def test_without_at(self):
+        await self.run_("ch 1 thru 2 fader -12; ch 3 color red; output lcl 5 thru 6 bus 1; ch 4 source lcl 9")
+        self.assertEqual((self.v("/ch/1/fdr"), self.v("/ch/2/fdr")), (-12, -12))
+        await self.run_("ch 5 color at red")
+        self.assertEqual(self.v("/ch/3/col"), self.v("/ch/5/col"))
+        self.assertNotEqual(self.v("/ch/3/col"), self.v("/ch/4/col"))
+        self.assertEqual([(self.v(f"/io/out/LCL/{i}/grp"), self.v(f"/io/out/LCL/{i}/in")) for i in (5, 6)],
+                         [("BUS", 1), ("BUS", 2)])
+        self.assertEqual((self.v("/ch/4/in/conn/grp"), self.v("/ch/4/in/conn/in")), ("LCL", 9))
 
 
 if __name__ == "__main__":

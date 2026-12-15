@@ -20,6 +20,11 @@ STYLE = {
     "keyword": "ansimagenta", "number": "ansicyan", "string": "ansibrightgreen",
     "operator": "bold", "option": "ansibrightcyan", "variable": "ansibrightmagenta",
     "dryrun": "bold ansiyellow", "error": "ansired underline",
+    "bottom-toolbar": "noreverse bg:#262626 #808080", "toolbar.key": "bg:#262626 #6c6c6c",
+    "toolbar.value": "bg:#262626 #bcbcbc",
+    "prompt": "bold ansicyan", "prompt.sel": "ansiyellow", "prompt.arrow": "ansibrightblack",
+    "out.path": "ansiblue", "out.old": "ansibrightblack", "out.arrow": "ansibrightblack",
+    "out.new": "bold ansigreen", "out.strip": "ansigreen", "out.key": "ansibrightblack", "out.error": "ansired",
 }
 
 
@@ -142,12 +147,12 @@ def candidates(engine: Engine, text: str) -> list[str]:
     return ctx.children() + words + _words(OBJECTS)
 
 
-def toolbar(engine: Engine, text: str) -> str:
+def toolbar(engine: Engine, text: str) -> list[tuple[str, str]]:
     bits = []
     if engine.pending:
-        bits.append(f"selected: {engine.prompt_selection}")
+        bits.append(("selected", engine.prompt_selection))
     if engine.recording:
-        bits.append(f"recording macro {engine.recording}")
+        bits.append(("recording macro", engine.recording))
     d = Context(engine, text).node()
     if d is not None:
         rng = ""
@@ -157,19 +162,39 @@ def toolbar(engine: Engine, text: str) -> str:
             rng = " | ".join(str(i[0]) for i in d.items[:8]) + (" ..." if len(d.items) > 8 else "")
         elif d.min is not None:
             rng = f"{d.min:g}..{d.max:g} {d.unit}".strip()
-        bits.append(f"{d.path}  {d.long_name or d.name}  {rng}")
-    return "   ".join(bits) or "help: list of commands   ↑/↓: history   end a line with ? for a dry run"
+        bits.append((d.path, f"{d.long_name or d.name}  {rng}"))
+    bits = bits or [("help", "list of commands"), ("↑/↓", "history"), ("?", "at the end: dry run")]
+    return [x for k, v in bits for x in (("class:toolbar.key", f" {k} "), ("class:toolbar.value", f"{v}  "))]
 
 
-def _print(lines):
-    for ln in lines:
-        print(ln)
+def decorate(line: str) -> list[tuple[str, str]]:
+    """prompt_toolkit fragments for one output line."""
+    if line.startswith("! "):
+        return [("class:out.error", line)]
+    m = re.fullmatch(r"(\s*)(/\S+?)(:? )(.*) -> (.*)", line)
+    if m:   # a change: "/ch/1/fdr -10 -> -3"
+        return [("", m[1]), ("class:out.path", m[2]), ("", m[3]), ("class:out.old", m[4]),
+                ("class:out.arrow", " -> "), ("class:out.new", m[5])]
+    m = re.fullmatch(r"(\S.*?)(\s{2,})(\S+=.*)", line)
+    if m:   # an info row: "ch 1         fdr=-10  mute=0"
+        out = [("class:out.strip", m[1]), ("", m[2])]
+        for part in re.split(r"(\S+=)", m[3]):
+            out.append(("class:out.key" if part.endswith("=") else "", part))
+        return out
+    return [("", line)]
+
+
+def _print(lines, show=print):
+    """Last line first, so the first result ends up right above the prompt."""
+    for ln in reversed(lines):
+        show(ln)
 
 
 async def run_shell(engine: Engine) -> None:
     HISTORY.parent.mkdir(parents=True, exist_ok=True)
     try:
-        from prompt_toolkit import PromptSession
+        from prompt_toolkit import PromptSession, print_formatted_text
+        from prompt_toolkit.formatted_text import FormattedText
         from prompt_toolkit.completion import Completer, Completion
         from prompt_toolkit.history import FileHistory
         from prompt_toolkit.lexers import Lexer
@@ -189,8 +214,9 @@ async def run_shell(engine: Engine) -> None:
             lines = [[(f"class:{c}" if c else "", t) for c, t in spans(ln)] for ln in document.lines]
             return lambda i: lines[i]
 
+    style = Style.from_dict(STYLE)
     session = PromptSession(history=FileHistory(str(HISTORY)), completer=C(), complete_while_typing=False,
-                            lexer=L(), style=Style.from_dict(STYLE),
+                            lexer=L(), style=style,
                             bottom_toolbar=lambda: toolbar(engine, session.default_buffer.text))
 
     async def ask(q: str) -> str:
@@ -203,25 +229,26 @@ async def run_shell(engine: Engine) -> None:
     while True:
         sel = engine.prompt_selection
         try:
-            line = await session.prompt_async(f"wing[{sel}]> " if sel else "wing> ")
+            line = await session.prompt_async([("class:prompt", "wing"), ("class:prompt.sel", f"[{sel}]" if sel else ""),
+                                               ("class:prompt.arrow", "> ")])
         except (EOFError, KeyboardInterrupt):
             return
         if line.strip() in ("exit", "quit"):
             return
-        await _one(engine, line, ask)
+        await _one(engine, line, ask, lambda ln: print_formatted_text(FormattedText(decorate(ln)), style=style))
 
 
-async def _one(engine: Engine, line: str, ask) -> None:
+async def _one(engine: Engine, line: str, ask, show=print) -> None:
     try:
         m = re.match(r"\s*(macro|mc)\s+(\S+)\s*$", line, re.I)
         if m and m.group(2).lower() not in ("end",) and m.group(2) in engine.ws.macros:
-            _print(await engine.run_lines(engine.ws.macros[m.group(2)], yes=True, ask=ask))
+            _print(await engine.run_lines(engine.ws.macros[m.group(2)], yes=True, ask=ask), show)
         else:
-            _print(await engine.execute(line))
+            _print(await engine.execute(line), show)
     except CommandError as ex:
-        print(f"! {ex}")
+        show(f"! {ex}")
     except (ValueError, KeyError, PermissionError) as ex:
-        print(f"! {ex}")
+        show(f"! {ex}")
 
 
 async def _readline_shell(engine: Engine) -> None:

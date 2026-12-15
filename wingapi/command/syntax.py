@@ -40,6 +40,7 @@ ATTRS = {
     "phantom": "vph", "48v": "vph", "gain": "g",          # on the input source, also via a strip's patch
     "source": "in/conn", "src": "in/conn", "altsource": "in/conn", "alt": "in/conn",   # patch
 }
+PATCH_WORDS = {"source", "src", "altsource", "alt"}
 OPTIONS_WITH_LIST = {"only", "not"}
 
 
@@ -303,14 +304,21 @@ class _P:
 
     def attr(self) -> list:
         parts: list = []
-        stop = {"at", "inc", "dec", "on", "off", "toggle", "if"}
+        stop = {"at", "inc", "dec", "on", "off", "toggle", "if", "preset"}
         while not self.done():
             tok = self.peek()
             if tok.kind == "WORD" and is_kw(tok, HELPERS, prefix=False) not in stop | {"thru"}:
                 parts.extend(p for p in tok.text.split(".") if p)
                 self.i += 1
+                if tok.text.lower() in PATCH_WORDS:
+                    break             # a signal follows: "source lcl 1"
             elif tok.kind == "NUM" and parts and re.fullmatch(r"\d+", tok.text):
+                start = self.i
                 a, b = self.idrange()
+                nxt = self.peek()
+                if nxt is None or nxt.kind == "SLASH" or self.helper("if"):
+                    self.i = start    # nothing follows, so it's the value: "fader 10"
+                    break
                 if b is None:
                     raise CommandError("open 'thru' isn't allowed inside a parameter")
                 parts.append(list(range(a, b + 1)))
@@ -336,9 +344,10 @@ class _P:
         if tok.kind == "STR":
             self.i += 1
             return Value("text", tok.text)
-        if h != "at":
+        if h == "at":                 # optional, as on grandMA: "fader -10" = "fader at -10"
+            self.i += 1
+        elif tok.kind == "SLASH" or h == "if":
             return None
-        self.i += 1
         tok = self.take()
         if tok.kind == "OP":
             n = self.take()
@@ -415,10 +424,11 @@ def _parse_command(toks: list[Tok]) -> Command:
         cmd.value = Value("text", tok.text)
     elif func in ("copy", "move"):
         cmd.sel = p.selection()
-        if not p.helper("at"):
-            raise CommandError(f"{func} needs 'at': {func} ch 1 at ch 2")
-        p.i += 1
+        if p.helper("at"):
+            p.i += 1
         cmd.target = p.selection()
+        if not cmd.target:
+            raise CommandError(f"{func} needs a destination: {func} ch 1 at ch 2")
     elif func == "delete":
         cmd.sel = p.selection() or None
         cmd.cond = p.cond()

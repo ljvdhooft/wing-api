@@ -53,7 +53,8 @@ to one. Mixer signals in the output patch count left and right separately, as on
 `bus 1` (L) and `bus 2` (R), bus 2 starts at `bus 3`.
 
 Keywords take the long form, a fixed short form or any unique start (`channel 1 through 8 fader at -10` =
-`ch 1 t 8 f @ -10`). A line ending in `?` is a dry run; more than 64 changes asks first (`/y` skips).
+`ch 1 t 8 f @ -10`).
+`at` may be left out, as on grandMA: `ch 1 fader -10`, `ch 1 source lcl 1`, `copy ch 1 ch 2`, `output lcl 1 bus 1`. A line ending in `?` is a dry run; more than 64 changes asks first (`/y` skips).
 A select-only line (`ch 9 thru 12`) is kept for the next command, then cleared. `pip install -e .[cli]` adds
 prompt_toolkit for tab completion and a status bar; without it the shell uses readline. Groups, presets, macros
 and variables live in `~/.config/wingapi/workspace.json`, history in `~/.config/wingapi/history`.
