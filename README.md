@@ -66,7 +66,10 @@ output lcl 1 thru 8 at bus 1      output a 1 thru 2 at main 1                   
   to one. Mixer signals in the output patch count left and right separately, as on the console: bus 1 is
   `bus 1` (L) and `bus 2` (R), bus 2 starts at `bus 3`.
 - Groups, presets, macros and variables live in `~/.config/wingapi/workspace.json`, history in
-  `~/.config/wingapi/history`.
+  `~/.config/wingapi/history`. Undo history is kept per console in `~/.config/wingapi/undo/`, so `oops` works
+  across runs; it refuses if a value was changed since (`oops /force` overrides).
+- `wing cmd --json "..."` prints the output, every change (path, old, new, applied) and `info` rows as JSON.
+  For scripts and LLM agents; see [AGENTS.md](AGENTS.md).
 
 ## Other commands
 
@@ -80,7 +83,7 @@ wing meters ch 1-8                # live meter levels
 wing walk -o schema.json.gz       # dump the console's full schema
 ```
 
-`python -m wingapi` works wherever `wing` isn't on the PATH.
+`get`, `ls` and `discover` take `--json`. `python -m wingapi` works wherever `wing` isn't on the PATH.
 
 ## Library
 

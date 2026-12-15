@@ -74,10 +74,23 @@ class Engine:
         self.undo: list[list[Write]] = []
         self.redo: list[list[Write]] = []
         self.recording: str | None = None
+        self.log: list[dict] | None = None      # set to a list to collect changes and info rows as data
         self._defaults: dict | None = None
         self._leaf_cache: dict[str, list[NodeDef]] = {}
 
     # ---- public ---------------------------------------------------------------
+    def history(self) -> dict:
+        """Undo and redo stacks as JSON-ready data, for :meth:`restore` in a later session."""
+        return {k: [[vars(w) for w in tx] for tx in getattr(self, k)] for k in ("undo", "redo")}
+
+    def restore(self, history: dict) -> None:
+        for k in ("undo", "redo"):
+            setattr(self, k, [[Write(**w) for w in tx] for tx in history.get(k, [])])
+
+    def _record(self, **entry) -> None:
+        if self.log is not None:
+            self.log.append(entry)
+
     @property
     def prompt_selection(self) -> str:
         return describe_strips(self.pending)
@@ -101,6 +114,8 @@ class Engine:
             writes = [w for w in writes if not _same(w.old, w.new)]
             if parsed.dry_run:
                 out += [f"  {w.path}: {_fmt(w.old)} -> {_fmt(w.new)}" for w in writes] or ["  nothing to change"]
+                for w in writes:
+                    self._record(type="change", path=w.path, old=w.old, new=w.new, applied=False)
                 continue
             n = len(writes)
             if n > self.confirm_limit and not (yes or cmd.opts.get("y")):
@@ -161,6 +176,8 @@ class Engine:
                 writes.remove(w)
         if writes:  # a read after the writes returns once the console has handled them
             await self.client.get(writes[-1].path)
+        for w in writes:
+            self._record(type="change", path=w.path, old=w.old, new=w.new, applied=True)
         return refused
 
     async def _writes(self, pairs: list[tuple[str, Any]]) -> list[Write]:
@@ -601,12 +618,15 @@ class Engine:
             under = s if bases.get(s) == s else bases.get(s)
             cells = [f"{'' if under == s else describe_strips([under]) + ' '}{d.path[len(under) + 1:]}={_fmt(vals[d.path])}"
                      for d in ds]
+            data = {d.path: vals[d.path] for d in ds}
             if pp:
                 grp, n = vals[pp[0]], vals[pp[1]]
                 label = vals.get(names[pp], "").strip()
                 cells.append(f"{'altsource' if alt else 'source'}=" + ("off" if grp == "OFF" else f"{grp.lower()} {n}")
                              + (f" ({label})" if label and grp != "OFF" else ""))
+                data[pp[0]], data[pp[1]] = grp, n
             out.append(f"{describe_strips([s]):<12} " + "  ".join(cells))
+            self._record(type="info", strip=describe_strips([s]), path=s, values=data)
 
     async def _misc(self, cmd: Command, out: list[str]) -> None:
         f, a = cmd.func, cmd.args

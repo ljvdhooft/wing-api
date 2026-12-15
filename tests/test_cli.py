@@ -2,6 +2,7 @@
 import asyncio
 import contextlib
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -85,6 +86,47 @@ class Cli(unittest.IsolatedAsyncioTestCase):
         script.write_text("ch 3 mute on\nch 4 fader -20\n")
         code, _, _ = await self.cmd("-f", str(script))
         self.assertEqual((code, self.v("/ch/3/mute"), self.v("/ch/4/fdr")), (0, 1, -20))
+
+    async def test_cmd_json(self):
+        code, out, _ = await self.cmd("--json", "ch 1 thru 2 mute on; info ch 1")
+        d = json.loads(out)
+        self.assertEqual((code, d["ok"], d["error"]), (0, True, None))
+        self.assertEqual(d["changes"], [{"path": "/ch/1/mute", "old": 0, "new": 1, "applied": True},
+                                        {"path": "/ch/2/mute", "old": 0, "new": 1, "applied": True}])
+        self.assertEqual(d["info"][0]["strip"], "ch 1")
+        self.assertEqual(d["info"][0]["values"]["/ch/1/mute"], 1)
+        code, out, _ = await self.cmd("--json", "ch 1 bogus 3")
+        d = json.loads(out)
+        self.assertEqual((code, d["ok"]), (1, False))
+        self.assertIn("bogus", d["error"])
+        _, out, _ = await self.cmd("--json", "ch 3 fader -6 ?")      # a dry run lists, doesn't apply
+        self.assertEqual(json.loads(out)["changes"], [{"path": "/ch/3/fdr", "old": -144.0, "new": -6.0, "applied": False}])
+        self.assertEqual(self.v("/ch/3/fdr"), -144)
+
+    async def test_undo_across_runs(self):
+        await self.cmd("ch 7 fader -10")
+        code, out, _ = await self.cmd("oops")
+        self.assertEqual((code, out.strip(), self.v("/ch/7/fdr")), (0, "undid 1 changes", -144))
+        await self.cmd("redo")
+        self.assertEqual(self.v("/ch/7/fdr"), -10)
+        await self.cmd("ch 8 fader -20")
+        self.emu.desk_set("/ch/8/fdr", -5)            # someone moved it on the desk since
+        code, _, err = await self.cmd("oops")
+        self.assertEqual((code, self.v("/ch/8/fdr")), (1, -5))
+        self.assertIn("changed since", err)
+        other = ["cmd", "--host", "localhost", "--port", str(self.emu.native.port),
+                 "--workspace", str(Path(self.home.name) / "workspace.json"), "oops"]
+        _, out, _ = await self.run_(*other)            # history is per console address
+        self.assertEqual(out.strip(), "nothing to undo")
+
+    async def test_get_ls_discover_json(self):
+        _, out, _ = await self.run_("get", *self.conn, "--json", "/ch/1/mute", "/ch/1/fdr")
+        self.assertEqual(json.loads(out), {"/ch/1/mute": 0, "/ch/1/fdr": -144.0})
+        _, out, _ = await self.run_("ls", *self.conn, "--json", "/ch/1")
+        pan = next(n for n in json.loads(out) if n["name"] == "pan")
+        self.assertEqual((pan["path"], pan["min"], pan["max"]), ("/ch/1/pan", -100, 100))
+        _, out, _ = await self.run_("discover", "--json", "--target", "127.0.0.1", "--port", str(self.emu.native.port))
+        self.assertEqual(json.loads(out)[0]["name"], "WING-EMULATOR")
 
     async def test_get_set_ls(self):
         code, out, _ = await self.run_("set", *self.conn, "/ch/5/fdr", "-3")

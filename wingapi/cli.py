@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
+import json
 import os
 import signal
 import sys
@@ -35,6 +37,15 @@ def _parse_range(s: str) -> list[int]:
     return out
 
 
+def _dump(data) -> None:
+    print(json.dumps(data, indent=1))
+
+
+def _node(d) -> dict:
+    keep = ("path", "name", "long_name", "type", "unit", "read_only", "min", "max", "steps", "max_len", "items")
+    return {k: getattr(d, k) for k in keep if getattr(d, k) not in (None, "", False)}
+
+
 def _fmt(d) -> str:
     extra = ""
     if d.min is not None:
@@ -49,8 +60,12 @@ def _fmt(d) -> str:
 
 async def _run(a) -> int:
     if a.cmd == "discover":
-        for c in discover(a.target, a.timeout, port=a.discovery_port):
-            print(f"{c.ip:15s} {c.name:20s} {c.model:14s} {c.firmware}")
+        found = discover(a.target, a.timeout, port=a.discovery_port)
+        if a.json:
+            _dump([vars(c) for c in found])
+        else:
+            for c in found:
+                print(f"{c.ip:15s} {c.name:20s} {c.model:14s} {c.firmware}")
         return 0
 
     if a.cmd == "emulate":
@@ -65,7 +80,9 @@ async def _run(a) -> int:
         raise SystemExit(f"{a.cmd} needs the native transport")
     c = await connect(a.host, a.transport, schema=schema, port=a.port, read_only=a.read_only or a.cmd not in WRITERS)
     try:
-        if a.cmd == "get":
+        if a.cmd == "get" and a.json:
+            _dump({p: await c.get(p) for p in a.paths})
+        elif a.cmd == "get":
             for p in a.paths:
                 print(f"{p} = {await c.get(p)!r}")
         elif a.cmd == "set":
@@ -73,6 +90,8 @@ async def _run(a) -> int:
                 raise SystemExit("not writing: started with --read-only")
             await c.set(a.path, _parse_value(a.value))
             print(f"{a.path} = {await c.get(a.path)!r}")
+        elif a.cmd == "ls" and a.json:
+            _dump([_node(d) for d in await c.children(a.path)])
         elif a.cmd == "ls":
             for d in await c.children(a.path):
                 print(_fmt(d))
@@ -101,21 +120,41 @@ async def _cmd(a) -> int:
     from .command import CommandError, Engine, Workspace
     from .command.shell import run_shell
     schema = Schema.load(a.schema) if a.schema else None
+    if a.json and not (a.file or a.line):
+        raise SystemExit("--json needs a command line or -f script")
     c = await connect(a.host, a.transport, schema=schema, port=a.port, read_only=a.read_only)
     e = Engine(c, Workspace.load(a.workspace))
+    # undo history survives between runs, per console; 'oops' refuses if values changed since
+    history = Path(a.workspace).parent / "undo" / f"{a.host}_{a.port or 2222}.json"
+    if history.exists():
+        e.restore(json.loads(history.read_text()))
     try:
         if a.file or a.line:
-            lines = open(a.file).read().splitlines() if a.file else [" ".join(a.line)]
+            with open(a.file) if a.file else contextlib.nullcontext() as f:
+                lines = f.read().splitlines() if f else [" ".join(a.line)]
+            e.log = [] if a.json else None
+            out, error = [], None
             try:
-                for ln in await e.run_lines(lines, yes=a.yes):
-                    print(ln)
+                out = await e.run_lines(lines, yes=a.yes)
             except CommandError as ex:
-                print(f"! {ex}", file=sys.stderr)
+                error = str(ex)
+            if a.json:
+                _dump({"ok": error is None, "error": error, "output": out,
+                       "changes": [{k: v for k, v in x.items() if k != "type"} for x in e.log if x["type"] == "change"],
+                       "info": [{k: v for k, v in x.items() if k != "type"} for x in e.log if x["type"] == "info"]})
+            else:
+                for ln in out:
+                    print(ln)
+                if error:
+                    print(f"! {error}", file=sys.stderr)
+            if error:
                 return 1
         else:
             await run_shell(e)
     finally:
         await c.close()
+        history.parent.mkdir(parents=True, exist_ok=True)
+        history.write_text(json.dumps(e.history()))
     return 0
 
 
@@ -206,14 +245,17 @@ def main(argv=None) -> int:
     def add(name, **kw):   # every subcommand also takes the common options
         return sub.add_parser(name, parents=[common], **kw)
     d = add("discover", help="find consoles on the LAN")
+    d.add_argument("--json", action="store_true", help="print JSON")
     d.add_argument("--target", default="255.255.255.255")
     d.add_argument("--timeout", type=float, default=1.0)
     g = add("get", help="read parameters")
+    g.add_argument("--json", action="store_true", help="print JSON")
     g.add_argument("paths", nargs="+")
     s = add("set", help="write a parameter")
     s.add_argument("path")
     s.add_argument("value")
     ls = add("ls", help="list a node's children, live from the console")
+    ls.add_argument("--json", action="store_true", help="print JSON")
     ls.add_argument("path", nargs="?", default="/")
     w = add("watch", help="print changes as they happen")
     w.add_argument("pattern", nargs="?", default="**")
@@ -244,6 +286,7 @@ def main(argv=None) -> int:
     cm.add_argument("line", nargs="*", help='one command line, e.g. ch 1 thru 8 fader at -10')
     cm.add_argument("-f", "--file", help="run the lines of a script file as one undo step")
     cm.add_argument("--yes", action="store_true", help="don't ask before changing more than 64 parameters")
+    cm.add_argument("--json", action="store_true", help="print output, changes and info rows as JSON")
     cm.add_argument("--workspace", default=str(Path.home() / ".config" / "wingapi" / "workspace.json"),
                     help="groups, presets, macros and variables file")
     a = ap.parse_args(argv)
