@@ -149,6 +149,8 @@ class Engine:
 
     async def _apply(self, writes: list[Write]) -> list[str]:
         """Write in order (models first, so their parameters exist); returns refused writes."""
+        if writes and self.client.read_only:
+            raise CommandError(f"read-only: {len(writes)} changes not made (started with --read-only)")
         writes.sort(key=lambda w: not w.path.endswith("/mdl"))
         refused = []
         for w in list(writes):

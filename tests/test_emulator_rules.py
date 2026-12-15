@@ -49,7 +49,7 @@ class Replay(unittest.TestCase):
         st, events = self.fresh(before)
         st.values.update({"/ch/1/$name": " Kick", "/io/in/A/1/name": " Kick"})
         restore = ("/ch/1/name", "/ch/1/col", "/io/in/A/1/col", "/io/in/A/1/icon")
-        for i, case in enumerate(rec["cases"]):
+        for case in rec["cases"]:
             with self.subTest(case["case"]):
                 self.replay(st, events, case)
                 for p, v in case["read"].items():

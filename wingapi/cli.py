@@ -1,6 +1,7 @@
 """Command line: ``wing discover | info | get | set | ls | watch | meters | walk | cmd``.
 
-The console address comes from ``--host`` or the ``WING_HOST`` environment variable.
+The console address comes from ``--host``, the ``WING_HOST`` environment variable, or
+discovery when exactly one console answers. ``set`` and ``cmd`` write unless ``--read-only``.
 """
 from __future__ import annotations
 
@@ -10,8 +11,10 @@ import os
 import sys
 from pathlib import Path
 
-from . import connect, discover
+from . import __version__, connect, discover
 from .core import Schema
+
+WRITERS = ("set", "cmd")    # the only commands that open a writable client
 
 
 def _parse_value(s: str):
@@ -59,12 +62,14 @@ async def _run(a) -> int:
     schema = Schema.load(a.schema) if a.schema else None
     if a.transport == "osc" and a.cmd in ("meters", "walk"):
         raise SystemExit(f"{a.cmd} needs the native transport")
-    c = await connect(a.host, a.transport, schema=schema, read_only=not getattr(a, "write", False))
+    c = await connect(a.host, a.transport, schema=schema, read_only=a.read_only or a.cmd not in WRITERS)
     try:
         if a.cmd == "get":
             for p in a.paths:
                 print(f"{p} = {await c.get(p)!r}")
         elif a.cmd == "set":
+            if a.read_only:
+                raise SystemExit("not writing: started with --read-only")
             await c.set(a.path, _parse_value(a.value))
             print(f"{a.path} = {await c.get(a.path)!r}")
         elif a.cmd == "ls":
@@ -95,7 +100,7 @@ async def _cmd(a) -> int:
     from .command import CommandError, Engine, Workspace
     from .command.shell import run_shell
     schema = Schema.load(a.schema) if a.schema else None
-    c = await connect(a.host, a.transport, schema=schema, read_only=not a.write)
+    c = await connect(a.host, a.transport, schema=schema, read_only=a.read_only)
     e = Engine(c, Workspace.load(a.workspace))
     try:
         if a.file or a.line:
@@ -147,42 +152,69 @@ async def _snapshot(a) -> int:
     if not ci:
         raise SystemExit(f"no WING answered at {a.host}")
     info = {k: getattr(ci[0], k) for k in ("ip", "name", "model", "serial", "firmware")}
-    c = await connect(a.host, read_only=not a.write)
+    c = await connect(a.host, read_only=a.read_only or not a.fader_curve)
     try:
         snap = await snapshot.take(c, info)
     finally:
         await c.close()
     out = a.out or f"snapshot-{info['firmware'].split('-g')[0]}.json.gz"
     snapshot.save(snap, out)
-    print(f"saved {len(snap['values'])} values to {out}" + ("" if snap["fader_curve"] else " (no fader curve: use --write)"))
+    print(f"saved {len(snap['values'])} values to {out}" + ("" if snap["fader_curve"] else " (no fader curve: use --fader-curve)"))
     return 0
 
 
+def _find_host() -> str:
+    """The one console that answers discovery."""
+    found = discover("255.255.255.255", 1.0)
+    if len(found) == 1:
+        print(f"using {found[0].name} ({found[0].model}) at {found[0].ip}", file=sys.stderr)
+        return found[0].ip
+    if not found:
+        raise SystemExit("no WING found on the network: use --host or set WING_HOST")
+    raise SystemExit("several consoles answered, pick one with --host:\n"
+                     + "\n".join(f"  {c.ip:15s} {c.name} ({c.model})" for c in found))
+
+
+COMMON = {"host": None, "transport": "native", "schema": None, "read_only": False}
+
+
+def _common() -> argparse.ArgumentParser:
+    # SUPPRESS so a subcommand's copy doesn't overwrite one given before the subcommand
+    p = argparse.ArgumentParser(add_help=False)
+    p.add_argument("--host", default=argparse.SUPPRESS,
+                   help="console IP (default: $WING_HOST, else the one console discovery finds)")
+    p.add_argument("--transport", choices=("native", "osc"), default=argparse.SUPPRESS)
+    p.add_argument("--schema", default=argparse.SUPPRESS, help="schema file to use instead of the bundled one")
+    p.add_argument("--read-only", action="store_true", default=argparse.SUPPRESS, help="never write to the console")
+    return p
+
+
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="wing", description="Behringer WING command line")
-    ap.add_argument("--host", default=os.environ.get("WING_HOST"), help="console IP (default: $WING_HOST)")
-    ap.add_argument("--transport", choices=("native", "osc"), default="native")
-    ap.add_argument("--schema", help="schema file to use instead of the bundled one")
+    common = _common()
+    ap = argparse.ArgumentParser(prog="wing", description="Behringer WING command line", parents=[common])
+    ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    d = sub.add_parser("discover", help="find consoles on the LAN")
+
+    def add(name, **kw):   # every subcommand also takes the common options
+        return sub.add_parser(name, parents=[common], **kw)
+    d = add("discover", help="find consoles on the LAN")
     d.add_argument("--target", default="255.255.255.255")
     d.add_argument("--timeout", type=float, default=1.0)
-    g = sub.add_parser("get", help="read parameters")
+    g = add("get", help="read parameters")
     g.add_argument("paths", nargs="+")
-    s = sub.add_parser("set", help="write a parameter (needs --write)")
+    s = add("set", help="write a parameter")
     s.add_argument("path")
     s.add_argument("value")
-    s.add_argument("--write", action="store_true", help="allow writing to the console")
-    ls = sub.add_parser("ls", help="list a node's children, live from the console")
+    ls = add("ls", help="list a node's children, live from the console")
     ls.add_argument("path", nargs="?", default="/")
-    w = sub.add_parser("watch", help="print changes as they happen")
+    w = add("watch", help="print changes as they happen")
     w.add_argument("pattern", nargs="?", default="**")
-    m = sub.add_parser("meters", help="print meter levels")
+    m = add("meters", help="print meter levels")
     m.add_argument("group", default="ch", nargs="?")
     m.add_argument("indexes", default="1-8", nargs="?")
-    wk = sub.add_parser("walk", help="dump the console's full schema")
+    wk = add("walk", help="dump the console's full schema")
     wk.add_argument("-o", "--out")
-    em = sub.add_parser("emulate", help="run a WING emulator from a snapshot")
+    em = add("emulate", help="run a WING emulator from a snapshot")
     em.add_argument("--snapshot", help="snapshot file (default: the bundled one)")
     em.add_argument("--state", choices=("init", "snapshot"), default="init",
                     help="init: an initialized show derived from the snapshot (default); snapshot: the console's show as captured")
@@ -195,20 +227,21 @@ def main(argv=None) -> int:
     em.add_argument("--serial", default="EMULATOR0001")
     em.add_argument("--log-level", default="info")
     em.add_argument("--save", help="write the emulator's state to this snapshot file on exit")
-    sn = sub.add_parser("snapshot", help="save a console's schema and values for the emulator")
+    sn = add("snapshot", help="save a console's schema and values for the emulator")
     sn.add_argument("-o", "--out")
-    sn.add_argument("--write", action="store_true", help="also measure the fader curve (writes to /ch/40/fdr, restored)")
-    cm = sub.add_parser("cmd", help="grandMA2-style command line (interactive without arguments)")
+    sn.add_argument("--fader-curve", action="store_true", help="also measure the fader curve (writes to /ch/40/fdr, restored)")
+    cm = add("cmd", help="grandMA2-style command line (interactive without arguments)")
     cm.add_argument("line", nargs="*", help='one command line, e.g. ch 1 thru 8 fader at -10')
     cm.add_argument("-f", "--file", help="run the lines of a script file as one undo step")
-    cm.add_argument("--write", action="store_true", help="allow writing to the console")
     cm.add_argument("--yes", action="store_true", help="don't ask before changing more than 64 parameters")
     cm.add_argument("--workspace", default=str(Path.home() / ".config" / "wingapi" / "workspace.json"),
                     help="groups, presets, macros and variables file")
     a = ap.parse_args(argv)
-    if a.cmd not in ("discover", "emulate") and not a.host:
-        ap.error("no console address: use --host or set WING_HOST")
+    for k, v in COMMON.items():
+        setattr(a, k, getattr(a, k, v))
     try:
+        if a.cmd not in ("discover", "emulate"):
+            a.host = a.host or os.environ.get("WING_HOST") or _find_host()
         return asyncio.run(_run(a))
     except KeyboardInterrupt:
         return 130
