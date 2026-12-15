@@ -175,7 +175,7 @@ WING_HOST=10.0.0.129 WING_WRITE=1 python -m unittest discover -s tests    # + li
 uvx ruff check .
 ```
 
-CI runs ruff and the tests on Python 3.10–3.14 (Linux) plus macOS and Windows.
+CI runs ruff and the tests on Python 3.15.
 
 - `prototypes/`: throwaway scripts that proved the protocol against a WING Compact (fw 3.1-0)
 - `reference/console-links*.json`: linked-parameter changes recorded on the console, replayed by

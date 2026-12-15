@@ -40,4 +40,4 @@ uvx ruff check .
   `shell.py` (interactive UI). `wingapi/cli.py` is the `wing` entry point.
 - `wingapi/emulator/`: the emulator; `tests/test_cli.py` and `tests/test_command.py` run against it on free ports.
 - New behaviour gets a test against the emulator. Never write to a real desk from tests unless `WING_WRITE=1`.
-- Python 3.10+ (CI runs 3.10–3.14).
+- Python 3.10+ (CI runs the latest, 3.15).
