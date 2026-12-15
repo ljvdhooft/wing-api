@@ -73,6 +73,7 @@ output lcl 1 thru 8 at bus 1      output a 1 thru 2 at main 1                   
 ```sh
 wing get /ch/1/fdr /ch/1/mute     # read
 wing set /ch/1/fdr -10            # write
+wing --host 10.0.0.129 --port 2222 get /ch/1/fdr   # explicit console and port
 wing ls /ch/1                     # children of a node, with types and ranges
 wing watch '/ch/**'               # print changes as they happen
 wing meters ch 1-8                # live meter levels

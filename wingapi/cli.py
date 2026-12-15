@@ -48,7 +48,7 @@ def _fmt(d) -> str:
 
 async def _run(a) -> int:
     if a.cmd == "discover":
-        for c in discover(a.target, a.timeout):
+        for c in discover(a.target, a.timeout, port=a.discovery_port):
             print(f"{c.ip:15s} {c.name:20s} {c.model:14s} {c.firmware}")
         return 0
 
@@ -62,7 +62,7 @@ async def _run(a) -> int:
     schema = Schema.load(a.schema) if a.schema else None
     if a.transport == "osc" and a.cmd in ("meters", "walk"):
         raise SystemExit(f"{a.cmd} needs the native transport")
-    c = await connect(a.host, a.transport, schema=schema, read_only=a.read_only or a.cmd not in WRITERS)
+    c = await connect(a.host, a.transport, schema=schema, port=a.port, read_only=a.read_only or a.cmd not in WRITERS)
     try:
         if a.cmd == "get":
             for p in a.paths:
@@ -84,7 +84,7 @@ async def _run(a) -> int:
                 async for frame in m:
                     print("  ".join(f"{g}{i}:{v[0]:6.1f}" for (g, i), v in frame.values.items()), flush=True)
         elif a.cmd == "walk":
-            ci = discover(a.host, 1.0)
+            ci = discover(a.host, 1.0, port=a.discovery_port)
             fw = ci[0].firmware.split("-g")[0] if ci else ""
             s = await c.walk(firmware=fw, progress=lambda n: print(f"\r{n} nodes", end="", file=sys.stderr))
             print(file=sys.stderr)
@@ -100,7 +100,7 @@ async def _cmd(a) -> int:
     from .command import CommandError, Engine, Workspace
     from .command.shell import run_shell
     schema = Schema.load(a.schema) if a.schema else None
-    c = await connect(a.host, a.transport, schema=schema, read_only=a.read_only)
+    c = await connect(a.host, a.transport, schema=schema, port=a.port, read_only=a.read_only)
     e = Engine(c, Workspace.load(a.workspace))
     try:
         if a.file or a.line:
@@ -148,11 +148,11 @@ async def _emulate(a) -> int:
 
 async def _snapshot(a) -> int:
     from .emulator import snapshot
-    ci = discover(a.host, 1.0)
+    ci = discover(a.host, 1.0, port=a.discovery_port)
     if not ci:
         raise SystemExit(f"no WING answered at {a.host}")
     info = {k: getattr(ci[0], k) for k in ("ip", "name", "model", "serial", "firmware")}
-    c = await connect(a.host, read_only=a.read_only or not a.fader_curve)
+    c = await connect(a.host, port=a.port, read_only=a.read_only or not a.fader_curve)
     try:
         snap = await snapshot.take(c, info)
     finally:
@@ -163,9 +163,9 @@ async def _snapshot(a) -> int:
     return 0
 
 
-def _find_host() -> str:
+def _find_host(port: int = 2222) -> str:
     """The one console that answers discovery."""
-    found = discover("255.255.255.255", 1.0)
+    found = discover("255.255.255.255", 1.0, port=port)
     if len(found) == 1:
         print(f"using {found[0].name} ({found[0].model}) at {found[0].ip}", file=sys.stderr)
         return found[0].ip
@@ -175,7 +175,7 @@ def _find_host() -> str:
                      + "\n".join(f"  {c.ip:15s} {c.name} ({c.model})" for c in found))
 
 
-COMMON = {"host": None, "transport": "native", "schema": None, "read_only": False}
+COMMON = {"host": None, "port": None, "transport": "native", "schema": None, "read_only": False}
 
 
 def _common() -> argparse.ArgumentParser:
@@ -183,6 +183,8 @@ def _common() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(add_help=False)
     p.add_argument("--host", default=argparse.SUPPRESS,
                    help="console IP (default: $WING_HOST, else the one console discovery finds)")
+    p.add_argument("--port", type=int, default=argparse.SUPPRESS,
+                   help="console port: native TCP (default 2222, also used for discovery) or OSC UDP (default 2223)")
     p.add_argument("--transport", choices=("native", "osc"), default=argparse.SUPPRESS)
     p.add_argument("--schema", default=argparse.SUPPRESS, help="schema file to use instead of the bundled one")
     p.add_argument("--read-only", action="store_true", default=argparse.SUPPRESS, help="never write to the console")
@@ -239,9 +241,10 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     for k, v in COMMON.items():
         setattr(a, k, getattr(a, k, v))
+    a.discovery_port = a.port if a.port and a.transport == "native" else 2222   # UDP, same number as native TCP
     try:
         if a.cmd not in ("discover", "emulate"):
-            a.host = a.host or os.environ.get("WING_HOST") or _find_host()
+            a.host = a.host or os.environ.get("WING_HOST") or _find_host(a.discovery_port)
         return asyncio.run(_run(a))
     except KeyboardInterrupt:
         return 130
