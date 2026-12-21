@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import gzip
 import json
-import struct
 from pathlib import Path
 
 from ..core.client import WingError

@@ -103,7 +103,7 @@ class EmuWebSocket(unittest.IsolatedAsyncioTestCase):
     """Apps like WING-Q and WING Copilot speak the native protocol over a WebSocket on port 2222."""
 
     async def test_upgrade_get_and_events(self):
-        import base64, os, struct
+        import base64, os
         from wingapi.emulator.websocket import FrameDecoder
         emu = Emulator(host="127.0.0.1", native_port=0, osc_port=0)
         await emu.start()

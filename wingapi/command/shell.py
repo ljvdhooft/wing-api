@@ -149,6 +149,8 @@ def candidates(engine: Engine, text: str) -> list[str]:
 
 def toolbar(engine: Engine, text: str) -> list[tuple[str, str]]:
     bits = []
+    if engine.client.read_only:
+        bits.append(("read-only", "dry runs only"))
     if engine.pending:
         bits.append(("selected", engine.prompt_selection))
     if engine.recording:

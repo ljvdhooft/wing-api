@@ -34,7 +34,7 @@ class _Discovery(asyncio.DatagramProtocol):
 class Emulator:
     def __init__(self, state: State | None = None, host: str = "0.0.0.0",
                  native_port: int = 2222, osc_port: int = 2223,
-                 name: str = "WING-EMULATOR", serial: str = "EMULATOR0001") -> None:
+                 name: str = "WING-EMULATOR", serial: str = "EMULATOR0001", advertise_ip: str | None = None) -> None:
         self.state = state or State.from_snapshot(bundled_snapshot())
         # announce our own identity, not the snapshot console's
         self.state.info.update(name=name, serial=serial)
@@ -46,7 +46,8 @@ class Emulator:
         self.native = NativeServer(self.state, self.meters, host, native_port)
         self.osc = OscServer(self.state, host, osc_port)
         self._discovery = None
-        self.state.info["ip"] = host if host not in ("0.0.0.0", "") else _local_ip()
+        # the address discovery replies with; behind NAT (Docker, Kubernetes) pass the one clients reach
+        self.state.info["ip"] = advertise_ip or (host if host not in ("0.0.0.0", "") else _local_ip())
 
     async def start(self) -> None:
         await self.native.start()
